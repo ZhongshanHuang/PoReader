@@ -23,8 +23,10 @@ class PageReaderViewController: BaseViewController {
     private let dataSource = ReaderDataSource()
     private let bottomBar = ReaderBottomBar()
     private var hideStatusBar = true
+    private var loadTask: Task<Void, Never>?
     
     isolated deinit {
+        loadTask?.cancel()
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -81,10 +83,15 @@ class PageReaderViewController: BaseViewController {
         dataSource.name = book?.name
         dataSource.sourcePath = book?.localPath
 
-        dataSource.parseChapter()
-        if let book = self.book {
-            let pageLocation = try? Database.shared.pageLocation(forBook: book.name)
-            self.showPageItem(atChapter: pageLocation?.chapterIndex ?? 0, subrangeIndex: pageLocation?.subrangeIndex ?? 0)
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            await self.dataSource.loadChapters()
+            guard !Task.isCancelled else { return }
+            if let book = self.book {
+                let pageLocation = try? Database.shared.pageLocation(forBook: book.name)
+                self.showPageItem(atChapter: pageLocation?.chapterIndex ?? 0, subrangeIndex: pageLocation?.subrangeIndex ?? 0)
+            }
         }
     }
 

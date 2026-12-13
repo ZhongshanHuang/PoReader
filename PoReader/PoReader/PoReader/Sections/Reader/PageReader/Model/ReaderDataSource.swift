@@ -2,6 +2,10 @@ import UIKit
 
 @MainActor
 final class ReaderDataSource {
+    private struct LoadedBook: @unchecked Sendable {
+        let text: NSString
+        let descriptors: [ChineseNovelChapterParser.ChapterDescriptor]
+    }
     
     // MARK: - Properties
     
@@ -20,6 +24,29 @@ final class ReaderDataSource {
         }
         self.text = text
         chapters = ChineseNovelChapterParser.parse(text: text)
+    }
+
+    func loadChapters() async {
+        guard let sourcePath else { return }
+        let loaded = await Task.detached(priority: .userInitiated) { () -> LoadedBook? in
+            guard let data = try? Data(contentsOf: sourcePath),
+                  let text = TextFileDecoder.decode(data) else {
+                return nil
+            }
+            let descriptors = ChineseNovelChapterParser.parseDescriptors(text: text)
+            return LoadedBook(text: text, descriptors: descriptors)
+        }.value
+
+        guard !Task.isCancelled, self.sourcePath == sourcePath else { return }
+        guard let loaded else {
+            print("load file faile")
+            return
+        }
+
+        self.text = loaded.text
+        self.chapters = loaded.descriptors.enumerated().map { idx, descriptor in
+            ChapterModel(idx: idx, title: descriptor.title, sourceText: loaded.text, range: descriptor.range)
+        }
     }
 
     // 重新计算章节内部分页(因为采用的懒加载，所以这儿其实只删除了之前的分页结果)

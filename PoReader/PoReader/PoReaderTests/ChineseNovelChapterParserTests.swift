@@ -82,21 +82,51 @@ final class ChineseNovelChapterParserTests: XCTestCase {
         }
     }
 
-    func testLongChaptersAndFallbackBoundariesMatchLegacy() {
+    func testLongChaptersAndFallbackBoundaries() {
         // Recognized chapters and fallback text intentionally use different limits.
+        for (length, expectedFallbackCount) in [(9999, 1), (10000, 1), (10001, 1), (18000, 2), (18001, 2), (20050, 2)] {
+            let fallbackText = String(repeating: "字", count: length) as NSString
+            let fallbackChapters = ChineseNovelChapterParser.parse(text: fallbackText)
+            XCTAssertEqual(fallbackChapters.count, expectedFallbackCount, "length=\(length)")
+            XCTAssertEqual(fallbackChapters.first?.range.location, 0)
+            XCTAssertEqual(fallbackChapters.last?.range.upperBound, fallbackText.length)
+            for idx in 1..<fallbackChapters.count {
+                XCTAssertEqual(fallbackChapters[idx].range.location, fallbackChapters[idx - 1].range.upperBound)
+            }
+            if length == 20050 {
+                XCTAssertEqual(fallbackChapters.map(\.range.length), [10000, 10050])
+            }
+        }
         for length in [9999, 10000, 10001, 18000, 18001] {
             let title = "第一章 起风\n"
-            assertMatchesLegacy(String(repeating: "字", count: length))
             assertMatchesLegacy(title + String(repeating: "字", count: length - title.utf16.count))
         }
-        for unit in ["无标题长文本", "😀e\u{301}👨‍👩‍👧‍👦", "他走进城门。\r\n", "山河故人。\u{2028}"] {
-            let text = String(repeating: unit, count: 7000)
-            assertMatchesLegacy(text)
-            assertMatchesLegacy("第一章 起风\n" + text + "\n第二章 入城\n正文")
+        for unit in ["无标题长文本", "😀e\u{301}👨‍👩‍👧‍👦", "他走进城门。\r\n"] {
+            let text = String(repeating: unit, count: 7000) as NSString
+            let chapters = ChineseNovelChapterParser.parse(text: text)
+            XCTAssertEqual(chapters.first?.range.location, 0)
+            XCTAssertEqual(chapters.last?.range.upperBound, text.length)
+            for idx in 1..<chapters.count {
+                XCTAssertEqual(chapters[idx].range.location, chapters[idx - 1].range.upperBound)
+                // Ensure composed character sequences are never split mid-cluster.
+                let boundary = chapters[idx].range.location
+                XCTAssertEqual(text.rangeOfComposedCharacterSequence(at: boundary).location, boundary)
+            }
+        }
+        for separator in ["\u{2028}", "\u{2029}"] {
+            let line = "山河故人。" + separator
+            let text = String(repeating: line, count: 4000) as NSString
+            let chapters = ChineseNovelChapterParser.parse(text: text)
+            XCTAssertGreaterThan(chapters.count, 1)
+            for idx in 0..<(chapters.count - 1) {
+                let end = chapters[idx].range.upperBound
+                let scalarBeforeEnd = text.substring(with: NSRange(location: end - 1, length: 1))
+                XCTAssertEqual(scalarBeforeEnd, separator)
+            }
         }
     }
 
-    func testGeneratedBooksMatchLegacy() {
+    func testGeneratedBooksInvariants() {
         var state: UInt64 = 0x12345678
         func next(_ upperBound: Int) -> Int {
             state = state &* 6364136223846793005 &+ 1442695040888963407
@@ -110,7 +140,15 @@ final class ChineseNovelChapterParserTests: XCTestCase {
             for _ in 0..<(20 + next(180)) {
                 book += padding[next(padding.count)] + lines[next(lines.count)] + padding[next(padding.count)] + separators[next(separators.count)]
             }
-            assertMatchesLegacy(book)
+            let nsBook = book as NSString
+            let chapters = ChineseNovelChapterParser.parse(text: nsBook)
+            XCTAssertFalse(chapters.isEmpty)
+            XCTAssertEqual(chapters.last?.range.upperBound, nsBook.length)
+            XCTAssertEqual(chapters.map(\.idx), Array(0..<chapters.count))
+            for idx in 1..<chapters.count {
+                XCTAssertEqual(chapters[idx].range.location, chapters[idx - 1].range.upperBound)
+                XCTAssertGreaterThan(chapters[idx].range.length, 0)
+            }
         }
     }
 
@@ -131,16 +169,222 @@ final class ChineseNovelChapterParserTests: XCTestCase {
         }
     }
 
-    func testTitlePositionSetsAndTailLimitsMatchLegacy() {
-        let heads = ["第一章", "第十二卷 第三章", "正文 第两部 12篇", "第1卷", "12章",
-                     "番外", "番外篇 十二", "序言", "作品相关", "第", "第第1章", "正文正文 第一章"]
-        for head in heads {
+    func testTitlePositionSetsAndTailLimits() {
+        let diHeads = ["第一章", "第十二卷 第三章", "正文 第两部 12篇"]
+        for head in diHeads {
             for separator in ["", " ", "：", "\t—\t", "\u{000B}", "\u{200B}"] {
                 for length in [0, 1, 35, 36, 37, 47, 48, 49] {
                     assertMatchesLegacy(head + separator + String(repeating: "字", count: length) + "\n正文")
                 }
             }
         }
+        let boundaryRequiredHeads = ["第1卷", "12章", "番外", "番外篇", "序言", "作品相关"]
+        for head in boundaryRequiredHeads {
+            for separator in [" ", "：", "\t—\t", "\u{000B}", "\u{200B}"] {
+                for length in [0, 1, 35, 36, 37, 47, 48, 49] {
+                    assertMatchesLegacy(head + separator + String(repeating: "字", count: length) + "\n正文")
+                }
+            }
+            // Empty separator with trailing text lacks a boundary and must be rejected.
+            XCTAssertEqual(ChineseNovelChapterParser.parse(text: (head + "字\n正文") as NSString).map(\.title), [nil])
+        }
+        for length in [0, 1, 35, 36, 37, 47, 48, 49] {
+            for separator in [" ", "：", "\t—\t", "\u{000B}", "\u{200B}"] {
+                assertMatchesLegacy("番外篇 十二" + separator + String(repeating: "字", count: length) + "\n正文")
+            }
+        }
+        for invalidHead in ["第", "第第1章", "正文正文 第一章"] {
+            XCTAssertEqual(ChineseNovelChapterParser.parse(text: (invalidHead + " 起风\n正文") as NSString).map(\.title), [nil])
+        }
+    }
+
+    func testProseMentioningCatalogBeforeFirstChapterIsPreserved() {
+        let prose = String(repeating: "他翻开桌上的目录，仔细核对着上面泛黄的字迹。", count: 6)
+        let book = "\(prose)\n第一章 起风\n\(String(repeating: "风雪压城。", count: 30))" as NSString
+        let chapters = ChineseNovelChapterParser.parse(text: book)
+
+        XCTAssertEqual(chapters.map(\.title), ["序言", "第一章 起风"])
+        XCTAssertTrue(chapters[0].content.contains("目录"))
+    }
+
+    func testFrontVolumePrologueAndFirstChapterArePreserved() {
+        let body = String(repeating: "风雪压城时，他终于回到了长安。", count: 25)
+        let book = """
+        第一卷 启程
+        序章 黎明
+        第一章 起风
+        \(body)
+        第二章 入城
+        \(body)
+        """ as NSString
+        let chapters = ChineseNovelChapterParser.parse(text: book)
+
+        XCTAssertEqual(chapters.map(\.title), ["第一卷 启程", "序章 黎明", "第一章 起风", "第二章 入城"])
+    }
+
+    func testFalsePositiveProseSentencesAreRejected() {
+        let falsePositives = [
+            "一回头，看见了他。",
+            "两回事",
+            "三篇文章都写完了。",
+            "前言不搭后语。",
+            "大结局还没到呢！",
+            "尾声渐渐消散。",
+            "第一回见到你。",
+            "第一回见到你，我就知道",
+            "第三集更好看。",
+            "第一章 他推门进去了。",
+        ]
+        for line in falsePositives {
+            let book = (line + "\n" + String(repeating: "正文内容。", count: 30)) as NSString
+            XCTAssertEqual(ChineseNovelChapterParser.parse(text: book).map(\.title), [nil], "Unexpected match for: \(line)")
+        }
+    }
+
+    func testExpandedFormatsTraditionalDecoratedAndEnglish() {
+        let body = String(repeating: "风雪压城时，他终于回到了长安。", count: 15)
+        let validTitles = [
+            "第一章 等等……",
+            "第二章 闲聊～",
+            "第三章 「初遇」",
+            "第四章 加更（1/3）",
+            "第五章 ‘约定’",
+            "第六章 ＡＢＣ计划",
+            "第１節 序幕",
+            "第三话 归来",
+            "第四話 重逢",
+            "第五幕 落雪",
+            "終章 落幕",
+            "後記",
+            "尾聲",
+            "大結局",
+            "作品相關",
+            "正文卷 第一章 启程",
+            "【第一章 起风】",
+            "《第二章 入城》",
+            "=== 第三章 归来 ===",
+            "☆、第四章 黎明",
+            "Chapter 1: Dawn",
+            "chapter 2 - Dusk",
+            "Ch.3 Night",
+            "Ch 4",
+            "Prologue",
+            "Epilogue",
+            "Interlude 1",
+        ]
+        let book = validTitles.map { "\($0)\n\(body)" }.joined(separator: "\n") as NSString
+        let chapters = ChineseNovelChapterParser.parse(text: book)
+        XCTAssertEqual(chapters.map(\.title), validTitles)
+
+        // Ensure wrapper/decoration characters do not leak into the previous chapter.
+        for idx in 1..<chapters.count {
+            XCTAssertFalse(chapters[idx - 1].content.hasSuffix("【"))
+            XCTAssertFalse(chapters[idx - 1].content.hasSuffix("==="))
+            XCTAssertFalse(chapters[idx - 1].content.hasSuffix("☆"))
+        }
+
+        for invalidEnglish in ["China is vast", "Childhood memories", "Chapters of life"] {
+            XCTAssertEqual(ChineseNovelChapterParser.parse(text: "\(invalidEnglish)\n\(body)" as NSString).map(\.title), [nil])
+        }
+    }
+
+    func testPass2NumericAndListFallback() {
+        let body = String(repeating: "风雪压城时，他终于回到了长安。街上灯火渐次亮起，夜色深沉。", count: 12)
+
+        let numericBook = """
+        001 起风
+        \(body)
+        002 入城
+        \(body)
+        003 归来
+        \(body)
+        """ as NSString
+        XCTAssertEqual(ChineseNovelChapterParser.parse(text: numericBook).map(\.title), ["001 起风", "002 入城", "003 归来"])
+
+        let bracketedBook = """
+        （1）起风
+        \(body)
+        （2）入城
+        \(body)
+        """ as NSString
+        XCTAssertEqual(ChineseNovelChapterParser.parse(text: bracketedBook).map(\.title), ["（1）起风", "（2）入城"])
+
+        let chineseListBook = """
+        一、起风
+        \(body)
+        二、入城
+        \(body)
+        """ as NSString
+        XCTAssertEqual(ChineseNovelChapterParser.parse(text: chineseListBook).map(\.title), ["一、起风", "二、入城"])
+
+        // Books with normal 第X章 markers must not be hijacked by an inline numbered list.
+        let normalBook = """
+        第一章 采购
+        \(body)
+        1. 苹果
+        2. 香蕉
+        3. 橘子
+        第二章 出发
+        \(body)
+        """ as NSString
+        XCTAssertEqual(ChineseNovelChapterParser.parse(text: normalBook).map(\.title), ["第一章 采购", "第二章 出发"])
+
+        // Short prose list (< 200 chars/chapter) must not trigger Pass 2.
+        let shortList = "1. 第一条\n2. 第二条\n3. 第三条\n短文结束。" as NSString
+        XCTAssertEqual(ChineseNovelChapterParser.parse(text: shortList).map(\.title), [nil])
+    }
+
+    func testChunkedUTF16StreamingMatchesDirect() {
+        let unit = "他推门入城，街上灯火渐次亮起。\r\n"
+        let prefixLen = 65535 - "第一章 跨界\r\n".utf16.count
+        var builder = "第一章 跨界\r\n"
+        while builder.utf16.count < prefixLen {
+            builder += unit
+        }
+        let remainder = 65535 - builder.utf16.count
+        if remainder > 0 {
+            builder += String(repeating: "风", count: remainder)
+        }
+        // Place \r at exact UTF-16 index 65535 and \n at 65536 across the chunk boundary.
+        builder += "\r\n第二章 边界之后\r\n"
+        builder += String(repeating: unit, count: 4000)
+        builder += "\n第三章 尾声前夜\n正文结束。"
+
+        let nsText = builder as NSString
+        XCTAssertGreaterThan(nsText.length, 130_000)
+
+        let direct = ChineseNovelChapterParser.parseDescriptors(text: nsText, forceChunked: false)
+        let chunked = ChineseNovelChapterParser.parseDescriptors(text: nsText, forceChunked: true)
+        XCTAssertEqual(chunked, direct)
+        var uniqueTitles: [String] = []
+        for descriptor in chunked {
+            if let title = descriptor.title, uniqueTitles.last != title {
+                uniqueTitles.append(title)
+            }
+        }
+        XCTAssertEqual(uniqueTitles, ["第一章 跨界", "第二章 边界之后", "第三章 尾声前夜"])
+    }
+
+    func testDetachedParsingAndAsyncReaderDataSourceLoad() async throws {
+        let body = String(repeating: "风雪压城时，他终于回到了长安。\n", count: 20)
+        let text = "第一章 起风\n\(body)\n第二章 入城\n\(body)"
+        let nsText = text as NSString
+
+        let descriptors = await Task.detached {
+            ChineseNovelChapterParser.parseDescriptors(text: nsText)
+        }.value
+        XCTAssertEqual(descriptors.map(\.title), ["第一章 起风", "第二章 入城"])
+
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension("txt")
+        try text.data(using: .utf8)!.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let dataSource = ReaderDataSource()
+        dataSource.sourcePath = url
+        await dataSource.loadChapters()
+        XCTAssertEqual(dataSource.chapters.map(\.title), ["第一章 起风", "第二章 入城"])
     }
 
     // Opt in with OTHER_SWIFT_FLAGS='$(inherited) -DPOREADER_PROFILE_CHAPTERS'.

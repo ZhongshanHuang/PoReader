@@ -23,6 +23,7 @@ class ScrollReaderViewController: BaseViewController {
     private var previousLoadState: LoadState = .idle
     private var isDragUp: Bool = true
     private var isFirstDidAppear: Bool = true
+    private var loadTask: Task<Void, Never>?
     
     private let flowLayout: UICollectionViewFlowLayout = {
         let flowLayout = UICollectionViewFlowLayout()
@@ -47,6 +48,7 @@ class ScrollReaderViewController: BaseViewController {
     }()
     
     isolated deinit {
+        loadTask?.cancel()
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -103,10 +105,15 @@ class ScrollReaderViewController: BaseViewController {
         dataSource.name = book?.name
         dataSource.sourcePath = book?.localPath
 
-        dataSource.parseChapter()
-        if let book = self.book {
-            let pageLocation = try? Database.shared.pageLocation(forBook: book.name)
-            showPageItem(chapterIndex: pageLocation?.chapterIndex ?? 0, subrangeIndex: pageLocation?.subrangeIndex ?? 0)
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            await self.dataSource.loadChapters()
+            guard !Task.isCancelled else { return }
+            if let book = self.book {
+                let pageLocation = try? Database.shared.pageLocation(forBook: book.name)
+                self.showPageItem(chapterIndex: pageLocation?.chapterIndex ?? 0, subrangeIndex: pageLocation?.subrangeIndex ?? 0)
+            }
         }
     }
 

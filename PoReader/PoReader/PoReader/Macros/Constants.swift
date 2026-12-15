@@ -32,3 +32,7 @@ struct Constants {
         return path
     }()
 }
+
+extension Notification.Name {
+    static let didImportLocalFile = Notification.Name("PoReaderDidImportLocalFile")
+}

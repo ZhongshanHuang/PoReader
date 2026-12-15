@@ -111,9 +111,12 @@ class TextListViewController: BaseViewController {
             updateUI(with: data)
         }.store(in: &stores)
         
-//        viewModel.$dataList.throttle(for: 0.5, scheduler: RunLoop.main, latest: true).sink { [unowned self] data in
-//            updateUI(with: data)
-//        }.store(in: &stores)
+        NotificationCenter.default.publisher(for: .didImportLocalFile)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.loadData()
+            }
+            .store(in: &stores)
     }
     
     
@@ -226,6 +229,7 @@ class TextListViewController: BaseViewController {
         
         viewModel.remove(toDeleteBooks)
         selectedIndices.removeAll()
+        collectionView.reloadData()
     }
     
     @objc

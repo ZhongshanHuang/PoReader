@@ -77,6 +77,13 @@ class AudioListViewController: BaseViewController {
         viewModel.$dataList.debounce(for: 0.35, scheduler: RunLoop.main).sink { [unowned self] data in
             updateUI(with: data)
         }.store(in: &stores)
+        
+        NotificationCenter.default.publisher(for: .didImportLocalFile)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.loadData()
+            }
+            .store(in: &stores)
     }
     
     private func updateUI(with data: [AudioModel], animated: Bool = false) {

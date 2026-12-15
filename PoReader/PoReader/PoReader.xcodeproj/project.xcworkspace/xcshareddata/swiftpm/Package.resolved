@@ -1,0 +1,42 @@
+{
+  "originHash" : "d52cf7377195908d8a902e0398017d6060ee388eb1dd9ea71909a7f127157a85",
+  "pins" : [
+    {
+      "identity" : "ponavigationbar",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/ZhongshanHuang/PoNavigationBar.git",
+      "state" : {
+        "branch" : "master",
+        "revision" : "33e196ec4067d46f7858fba33b495ffb93fc4f83"
+      }
+    },
+    {
+      "identity" : "posqlite",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/ZhongshanHuang/PoSQLite.git",
+      "state" : {
+        "branch" : "main",
+        "revision" : "7bdfb30260b234468cb9ea2558eae55fc072d9c0"
+      }
+    },
+    {
+      "identity" : "potext",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/ZhongshanHuang/PoText",
+      "state" : {
+        "branch" : "main",
+        "revision" : "900f6d40a99d2638bd15db78ccfc8579df4ecdd8"
+      }
+    },
+    {
+      "identity" : "snapkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/SnapKit/SnapKit.git",
+      "state" : {
+        "revision" : "e27a338a03a5f388de759da63f9baf7988ed9e00",
+        "version" : "6.0.0"
+      }
+    }
+  ],
+  "version" : 3
+}

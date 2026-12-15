@@ -3,13 +3,16 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 56;
+	objectVersion = 60;
 	objects = {
 
 /* Begin PBXBuildFile section */
-		CE1420260000000000000003 /* PoAVPlayerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE1420260000000000000004 /* PoAVPlayerTests.swift */; };
-		CE1420260000000000000001 /* ChineseNovelChapterParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE1420260000000000000002 /* ChineseNovelChapterParserTests.swift */; };
 		6C4FAB4A2913BDE20045981D /* UIApplication+Ext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C4FAB492913BDE20045981D /* UIApplication+Ext.swift */; };
+		6C78349230D18A350092C25F /* PoSQLite in Frameworks */ = {isa = PBXBuildFile; productRef = 6C78349130D18A350092C25F /* PoSQLite */; };
+		6C78349530D18A8F0092C25F /* PoText in Frameworks */ = {isa = PBXBuildFile; productRef = 6C78349430D18A8F0092C25F /* PoText */; };
+		6C78349830D18AC80092C25F /* SnapKit in Frameworks */ = {isa = PBXBuildFile; productRef = 6C78349730D18AC80092C25F /* SnapKit */; };
+		6C78349B30D18B0C0092C25F /* PoNavigationBar in Frameworks */ = {isa = PBXBuildFile; productRef = 6C78349A30D18B0C0092C25F /* PoNavigationBar */; };
+		6C78349E30D18B290092C25F /* GCDWebServerSPM in Frameworks */ = {isa = PBXBuildFile; productRef = 6C78349D30D18B290092C25F /* GCDWebServerSPM */; };
 		6C928E2028FD7EE300903640 /* GCDWebServerSPM in Frameworks */ = {isa = PBXBuildFile; productRef = 6C928E1F28FD7EE300903640 /* GCDWebServerSPM */; };
 		6C928E2328FDAE1E00903640 /* PoNavigationBar in Frameworks */ = {isa = PBXBuildFile; productRef = 6C928E2228FDAE1E00903640 /* PoNavigationBar */; };
 		6C96E17E28FD62EB00C887F0 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C96E17D28FD62EB00C887F0 /* AppDelegate.swift */; };
@@ -44,6 +47,8 @@
 		6CF2BA2829014310005408BF /* ScrollReaderViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CF2BA2729014310005408BF /* ScrollReaderViewController.swift */; };
 		6CF2BA2A29014355005408BF /* ScrollReaderDisplayCell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CF2BA2929014355005408BF /* ScrollReaderDisplayCell.swift */; };
 		6CF2BA2C29014A09005408BF /* PageItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CF2BA2B29014A09005408BF /* PageItem.swift */; };
+		CE1420260000000000000001 /* ChineseNovelChapterParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE1420260000000000000002 /* ChineseNovelChapterParserTests.swift */; };
+		CE1420260000000000000003 /* PoAVPlayerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE1420260000000000000004 /* PoAVPlayerTests.swift */; };
 		CF0000012F00000100000001 /* TextFileDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF0000032F00000100000003 /* TextFileDecoder.swift */; };
 		CF0000022F00000100000002 /* ChineseNovelChapterParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF0000042F00000100000004 /* ChineseNovelChapterParser.swift */; };
 		CF1680FB2DBB2ED6006076A0 /* PoText in Frameworks */ = {isa = PBXBuildFile; productRef = CF1680FA2DBB2ED6006076A0 /* PoText */; };
@@ -94,11 +99,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		CE1420260000000000000004 /* PoAVPlayerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PoAVPlayerTests.swift; sourceTree = "<group>"; };
-		CE1420260000000000000002 /* ChineseNovelChapterParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChineseNovelChapterParserTests.swift; sourceTree = "<group>"; };
 		6C4FAB492913BDE20045981D /* UIApplication+Ext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UIApplication+Ext.swift"; sourceTree = "<group>"; };
-		6C928E1E28FD7ECB00903640 /* GCDWebServerSPM */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = GCDWebServerSPM; path = ../packages/GCDWebServerSPM; sourceTree = "<group>"; };
-		6C928E2128FDAE1100903640 /* PoNavigationBar */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = PoNavigationBar; path = ../packages/PoNavigationBar; sourceTree = "<group>"; };
 		6C96E17A28FD62EB00C887F0 /* PoReader.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PoReader.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		6C96E17D28FD62EB00C887F0 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		6C96E18428FD62EB00C887F0 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/Main.storyboard; sourceTree = "<group>"; };
@@ -129,15 +130,14 @@
 		6C96E1D528FD648400C887F0 /* String+Ext.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "String+Ext.swift"; sourceTree = "<group>"; };
 		6C96E1D828FD648400C887F0 /* Constants.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Constants.swift; sourceTree = "<group>"; };
 		6C96E1D928FD648400C887F0 /* Appearance.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Appearance.swift; sourceTree = "<group>"; };
-		6C96E20328FD678700C887F0 /* SnapKit */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = SnapKit; path = ../packages/SnapKit; sourceTree = "<group>"; };
 		6C96E20628FD77CD00C887F0 /* ViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewController.swift; sourceTree = "<group>"; };
-		6C96E20828FD7B9300C887F0 /* PoSQLite */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = PoSQLite; path = ../packages/PoSQLite; sourceTree = "<group>"; };
 		6CF2BA2729014310005408BF /* ScrollReaderViewController.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ScrollReaderViewController.swift; sourceTree = "<group>"; };
 		6CF2BA2929014355005408BF /* ScrollReaderDisplayCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollReaderDisplayCell.swift; sourceTree = "<group>"; };
 		6CF2BA2B29014A09005408BF /* PageItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageItem.swift; sourceTree = "<group>"; };
+		CE1420260000000000000002 /* ChineseNovelChapterParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChineseNovelChapterParserTests.swift; sourceTree = "<group>"; };
+		CE1420260000000000000004 /* PoAVPlayerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PoAVPlayerTests.swift; sourceTree = "<group>"; };
 		CF0000032F00000100000003 /* TextFileDecoder.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = TextFileDecoder.swift; sourceTree = "<group>"; };
 		CF0000042F00000100000004 /* ChineseNovelChapterParser.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ChineseNovelChapterParser.swift; sourceTree = "<group>"; };
-		CF1680F92DBB2ECA006076A0 /* PoText */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = PoText; path = ../packages/PoText; sourceTree = SOURCE_ROOT; };
 		CFAE55662DBF809D002E9F69 /* SettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewController.swift; sourceTree = "<group>"; };
 		CFAE55682DBF82DF002E9F69 /* SettingsCellProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsCellProtocol.swift; sourceTree = "<group>"; };
 		CFAE556A2DBF8326002E9F69 /* SettingsSwitchCell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSwitchCell.swift; sourceTree = "<group>"; };
@@ -173,8 +173,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				CF1680FB2DBB2ED6006076A0 /* PoText in Frameworks */,
+				6C78349B30D18B0C0092C25F /* PoNavigationBar in Frameworks */,
+				6C78349830D18AC80092C25F /* SnapKit in Frameworks */,
 				6C96E20A28FD7BA800C887F0 /* PoSQLite in Frameworks */,
+				6C78349530D18A8F0092C25F /* PoText in Frameworks */,
 				6C928E2028FD7EE300903640 /* GCDWebServerSPM in Frameworks */,
+				6C78349E30D18B290092C25F /* GCDWebServerSPM in Frameworks */,
+				6C78349230D18A350092C25F /* PoSQLite in Frameworks */,
 				6C96E20528FD679D00C887F0 /* SnapKit in Frameworks */,
 				6C928E2328FDAE1E00903640 /* PoNavigationBar in Frameworks */,
 			);
@@ -243,7 +248,6 @@
 		6C96E17128FD62EB00C887F0 = {
 			isa = PBXGroup;
 			children = (
-				6C96E1FE28FD65B200C887F0 /* Packages */,
 				6C96E17C28FD62EB00C887F0 /* PoReader */,
 				6C96E19328FD62EC00C887F0 /* PoReaderTests */,
 				6C96E19D28FD62EC00C887F0 /* PoReaderUITests */,
@@ -436,18 +440,6 @@
 			path = Macros;
 			sourceTree = "<group>";
 		};
-		6C96E1FE28FD65B200C887F0 /* Packages */ = {
-			isa = PBXGroup;
-			children = (
-				CF1680F92DBB2ECA006076A0 /* PoText */,
-				6C96E20328FD678700C887F0 /* SnapKit */,
-				6C96E20828FD7B9300C887F0 /* PoSQLite */,
-				6C928E1E28FD7ECB00903640 /* GCDWebServerSPM */,
-				6C928E2128FDAE1100903640 /* PoNavigationBar */,
-			);
-			name = Packages;
-			sourceTree = "<group>";
-		};
 		6C96E20028FD65C300C887F0 /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
@@ -600,6 +592,11 @@
 				6C928E1F28FD7EE300903640 /* GCDWebServerSPM */,
 				6C928E2228FDAE1E00903640 /* PoNavigationBar */,
 				CF1680FA2DBB2ED6006076A0 /* PoText */,
+				6C78349130D18A350092C25F /* PoSQLite */,
+				6C78349430D18A8F0092C25F /* PoText */,
+				6C78349730D18AC80092C25F /* SnapKit */,
+				6C78349A30D18B0C0092C25F /* PoNavigationBar */,
+				6C78349D30D18B290092C25F /* GCDWebServerSPM */,
 			);
 			productName = PoReader;
 			productReference = 6C96E17A28FD62EB00C887F0 /* PoReader.app */;
@@ -673,6 +670,13 @@
 				Base,
 			);
 			mainGroup = 6C96E17128FD62EB00C887F0;
+			packageReferences = (
+				6C78349030D18A350092C25F /* XCRemoteSwiftPackageReference "PoSQLite" */,
+				6C78349330D18A8F0092C25F /* XCRemoteSwiftPackageReference "PoText" */,
+				6C78349630D18AC80092C25F /* XCRemoteSwiftPackageReference "SnapKit" */,
+				6C78349930D18B0C0092C25F /* XCRemoteSwiftPackageReference "PoNavigationBar" */,
+				6C78349C30D18B290092C25F /* XCLocalSwiftPackageReference "../packages/GCDWebServerSPM" */,
+			);
 			productRefGroup = 6C96E17B28FD62EB00C887F0 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -1134,7 +1138,73 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		6C78349C30D18B290092C25F /* XCLocalSwiftPackageReference "../packages/GCDWebServerSPM" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../packages/GCDWebServerSPM;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		6C78349030D18A350092C25F /* XCRemoteSwiftPackageReference "PoSQLite" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ZhongshanHuang/PoSQLite.git";
+			requirement = {
+				branch = main;
+				kind = branch;
+			};
+		};
+		6C78349330D18A8F0092C25F /* XCRemoteSwiftPackageReference "PoText" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ZhongshanHuang/PoText";
+			requirement = {
+				branch = main;
+				kind = branch;
+			};
+		};
+		6C78349630D18AC80092C25F /* XCRemoteSwiftPackageReference "SnapKit" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/SnapKit/SnapKit.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 6.0.0;
+			};
+		};
+		6C78349930D18B0C0092C25F /* XCRemoteSwiftPackageReference "PoNavigationBar" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/ZhongshanHuang/PoNavigationBar.git";
+			requirement = {
+				branch = master;
+				kind = branch;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
+		6C78349130D18A350092C25F /* PoSQLite */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 6C78349030D18A350092C25F /* XCRemoteSwiftPackageReference "PoSQLite" */;
+			productName = PoSQLite;
+		};
+		6C78349430D18A8F0092C25F /* PoText */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 6C78349330D18A8F0092C25F /* XCRemoteSwiftPackageReference "PoText" */;
+			productName = PoText;
+		};
+		6C78349730D18AC80092C25F /* SnapKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 6C78349630D18AC80092C25F /* XCRemoteSwiftPackageReference "SnapKit" */;
+			productName = SnapKit;
+		};
+		6C78349A30D18B0C0092C25F /* PoNavigationBar */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 6C78349930D18B0C0092C25F /* XCRemoteSwiftPackageReference "PoNavigationBar" */;
+			productName = PoNavigationBar;
+		};
+		6C78349D30D18B290092C25F /* GCDWebServerSPM */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = GCDWebServerSPM;
+		};
 		6C928E1F28FD7EE300903640 /* GCDWebServerSPM */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = GCDWebServerSPM;

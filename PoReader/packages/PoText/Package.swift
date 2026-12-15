@@ -1,4 +1,4 @@
-// swift-tools-version: 6.2
+// swift-tools-version: 6.4
 import PackageDescription
 
 let settings: [SwiftSetting] = [
@@ -14,6 +14,8 @@ let package = Package(
     products: [.library(name: "PoText", targets: ["PoText"])],
     targets: [
         .target(name: "PoText", swiftSettings: settings),
-        .testTarget(name: "PoTextTests", dependencies: ["PoText"])
+        // Frozen baseline for differential testing. Never linked by the library.
+        .target(name: "TextKitReference", path: "Tests/TextKitReference", swiftSettings: settings),
+        .testTarget(name: "PoTextTests", dependencies: ["PoText", "TextKitReference"])
     ]
 )

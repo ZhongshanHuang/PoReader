@@ -4,6 +4,7 @@ import UIKit
 /// materialization; the source string is never edited.
 struct Truncator {
     let typesetter: any LineTypesetter
+    let input: TypesettingInput
     let source: NSAttributedString
     let start: Int
     let visibleEnd: Int
@@ -13,16 +14,27 @@ struct Truncator {
     struct Result {
         let line: any ShapedLine
         let string: NSString
-        let segments: [TextIndexMap.Segment]
+        let segments: [PoText.IndexMap.Segment]
     }
 
-    func truncate(_ mode: TextContainer.Truncation, token: NSAttributedString) -> Result {
-        let text = source.string as NSString
+    func truncate(_ mode: PoText.Container.Truncation, token: NSAttributedString) -> Result {
+        let text = input.string
         let tokenString = token.string as NSString
         let marker = NSMutableAttributedString(attributedString: token)
         marker.addAttribute(.init("PoText.Token"), value: true, range: NSRange(location: 0, length: token.length))
+        // A bounded input contains only the leading runs. Grow a separate tail
+        // as candidates are tested, keeping all offsets relative to the original.
+        var tail: NSAttributedString?
         func substring(_ range: Range<Int>) -> NSAttributedString {
-            source.attributedSubstring(from: NSRange(range))
+            if range.upperBound <= source.length {
+                return source.attributedSubstring(from: NSRange(range))
+            }
+            if let tail, tail.length >= range.count {
+                return tail.attributedSubstring(from: NSRange(location: tail.length - range.count, length: range.count))
+            }
+            let value = input.attributedString(in: range)
+            tail = value
+            return value
         }
         func measure(_ value: NSAttributedString) -> CGFloat {
             typesetter.measureWidth(value)
@@ -96,9 +108,9 @@ struct Truncator {
             }
         }
         let final = candidate(prefix, suffix)
-        var segments: [TextIndexMap.Segment] = []
+        var segments: [PoText.IndexMap.Segment] = []
         var cursor = displayStart
-        func append(_ length: Int, _ origin: TextPosition.Origin, _ offset: Int) {
+        func append(_ length: Int, _ origin: PoText.Position.Origin, _ offset: Int) {
             guard length > 0 else { return }
             segments.append(.init(display: cursor..<(cursor + length), start: .init(origin: origin, offset: offset)))
             cursor += length

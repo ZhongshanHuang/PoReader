@@ -50,13 +50,6 @@ final class ThreadLocal<Value>: @unchecked Sendable {
     @discardableResult
     @inline(__always)
     func withValue<Result>(_ body: (inout Value) throws -> Result) rethrows -> Result {
-        let wrapper: Wrapper
-        if let pointer = unsafe pthread_getspecific(key) {
-            wrapper = unsafe Unmanaged<Wrapper>.fromOpaque(pointer).takeUnretainedValue()
-        } else {
-            wrapper = Wrapper(rawValue: defaultValue)
-            unsafe pthread_setspecific(key, unsafe Unmanaged.passRetained(wrapper).toOpaque())
-        }
-        return try body(&wrapper.rawValue)
+        try body(&value)
     }
 }

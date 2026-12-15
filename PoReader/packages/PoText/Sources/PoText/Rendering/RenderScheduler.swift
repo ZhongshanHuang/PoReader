@@ -56,7 +56,7 @@ actor RenderScheduler {
                                                _ work: @Sendable () -> Result) async throws -> Result {
         try Task.checkCancellation()
         let area = ceil(size.width * scale) * ceil(size.height * scale)
-        let cost = area.isFinite ? Int(min(CGFloat(TextRenderer.maxPixels), max(0, area))) : 0
+        let cost = area.isFinite ? Int(min(CGFloat(PoText.Renderer.maxPixels), max(0, area))) : 0
         guard await acquire(cost, visible: visible) else { throw CancellationError() }
         let result = Task.isCancelled ? nil : autoreleasepool(invoking: work)
         await release(cost)
@@ -67,34 +67,24 @@ actor RenderScheduler {
 
 extension PoText {
     /// Precompute a layout for this value on the shared worker queue.
-    public func layout(width: CGFloat, lineLimit: Int? = nil, engine: TextLayoutEngine = .coreText,
-                       environment: TextEnvironment = .init()) async throws -> TextLayout {
-        try await layout(in: TextContainer(width: width, lineLimit: lineLimit), engine: engine, environment: environment)
+    public func layout(width: CGFloat, lineLimit: Int? = nil, engine: LayoutEngine = .coreText,
+                       environment: Environment = .init()) async throws -> Layout {
+        try await layout(in: Container(width: width, lineLimit: lineLimit), engine: engine, environment: environment)
     }
 
-    public func layout(in container: TextContainer, engine: TextLayoutEngine = .coreText,
-                       environment: TextEnvironment = .init()) async throws -> TextLayout {
+    public func layout(in container: Container, engine: LayoutEngine = .coreText,
+                       environment: Environment = .init()) async throws -> Layout {
         try await RenderScheduler.shared.perform {
             engine.layoutForWorker(self, in: container, environment: environment)
         }
     }
-
-    public static func layout(_ text: PoText, width: CGFloat, lineLimit: Int? = nil,
-                              engine: TextLayoutEngine = .coreText, environment: TextEnvironment = .init()) async throws -> TextLayout {
-        try await text.layout(width: width, lineLimit: lineLimit, engine: engine, environment: environment)
-    }
-
-    public static func layout(_ text: PoText, in container: TextContainer,
-                              engine: TextLayoutEngine = .coreText, environment: TextEnvironment = .init()) async throws -> TextLayout {
-        try await text.layout(in: container, engine: engine, environment: environment)
-    }
 }
 
-extension TextLayout {
+extension PoText.Layout {
     public func render() async throws -> UIImage? {
         let canvas = CGSize(width: container.width.isFinite ? container.width : size.width, height: size.height)
         return try await RenderScheduler.shared.perform(size: canvas, scale: environment.scale) {
-            TextRenderer().image(self, size: canvas, origin: .zero)
+            PoText.Renderer().image(self, size: canvas, origin: .zero)
         }
     }
 }

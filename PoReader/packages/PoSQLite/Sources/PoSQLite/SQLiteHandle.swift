@@ -13,7 +13,7 @@ public enum SQLiteTransactionMode: String, Sendable {
 }
 
 
-@safe final class SQLiteHandle: @unchecked Sendable {
+@safe final class SQLiteHandle {
     @unsafe private var handle: SQLite3?
     private let statementCache: SQLiteStatementCache?
     public let path: String

@@ -5,7 +5,7 @@ import Foundation
 /// Work runs on a bounded operation queue rather than the main actor or Swift's
 /// cooperative executor. Cancellation prevents queued work from starting;
 /// SQLite calls that have already started always return their actual outcome.
-public final class AsyncSQLiteDatabase: @unchecked Sendable {
+public final class AsyncSQLiteDatabase: Sendable {
     private let database: SQLiteDatabase
     private let operationQueue: OperationQueue
 
@@ -57,7 +57,7 @@ public final class AsyncSQLiteDatabase: @unchecked Sendable {
         let operationQueue = OperationQueue()
         operationQueue.name = "com.potato.sqlite.async.\(UUID().uuidString)"
         operationQueue.qualityOfService = qualityOfService
-        let configuredMaximum = database.path == ":memory:" ? 1 : database.configuration.maximumConnectionCount
+        let configuredMaximum = database.maximumConnectionCount
         operationQueue.maxConcurrentOperationCount = min(
             max(1, maximumConcurrentOperations ?? configuredMaximum),
             configuredMaximum

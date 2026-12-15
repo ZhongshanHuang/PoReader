@@ -23,6 +23,6 @@ final class TiledTextLayer: CATiledLayer {
 
     override func draw(in context: CGContext) {
         guard case .tiled(let metrics) = snapshot.surface else { return }
-        TextRenderer().draw(snapshot.layout, in: context, at: snapshot.origin, tile: metrics)
+        PoText.Renderer().draw(snapshot.layout, in: context, at: snapshot.origin, tile: metrics)
     }
 }

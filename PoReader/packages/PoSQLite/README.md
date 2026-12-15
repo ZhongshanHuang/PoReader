@@ -281,6 +281,14 @@ Use `execute(_:)` for statements that do not return rows. Use `executeResult(_:)
 
 `SQLiteExecutionResult.changes` is the changed-row count. Its `lastInsertRowID` is read from the same connection immediately after execution, and is meaningful after a successful `INSERT` into a rowid table. `execute` and `executeResult` reject statements that return rows, including `RETURNING` statements; use a query API for those statements.
 
+### Execution and concurrency
+
+Each managed operation checks out a connection before taking the pool's write lock. Reads can use different connections concurrently. Writes, raw scripts, and transactions hold the write lock until their work finishes. Separate database instances have independent locks, even when they point to the same file.
+
+Synchronous calls back into the same database on the same thread reuse the checked-out connection. This includes calls from row callbacks and prepared statements. Only `withTransaction` groups operations atomically. Avoid waiting inside a callback for work on another thread that needs the same connection or write lock.
+
+For statements with `RETURNING`, SQLite may report a commit error while resetting or finalizing the statement after delivering a row. Managed APIs propagate that error. If the callback itself throws, its error takes precedence.
+
 ## Query APIs
 
 `SQLiteDatabase` and `SQLiteTransactionContext` conform to `SQLiteExecutor`. The following query APIs are available on both through public extensions:
@@ -487,7 +495,7 @@ if try statement.step() == .row {
 }
 ```
 
-Prefer `withPreparedStatement`, execution APIs, and query APIs unless manual lifetime control is required.
+Use and finalize a manual statement on the thread that prepared it. Prefer `withPreparedStatement`, execution APIs, and query APIs unless manual lifetime control is required.
 
 ## Transactions
 
@@ -564,7 +572,7 @@ let id = insertion.lastInsertRowID
 let count = try await database.scalar("SELECT COUNT(*) FROM users", as: Int.self)
 ```
 
-Initializers accept `path:`, `fileURL:`, or an existing `SQLiteDatabase`, plus optional `maximumConcurrentOperations` and `qualityOfService`. The requested concurrency is clamped to the database configuration's connection limit; `:memory:` always uses one worker.
+Initializers accept `path:`, `fileURL:`, or an existing `SQLiteDatabase`, plus optional `maximumConcurrentOperations` and `qualityOfService`. The requested concurrency is clamped to the pool's effective connection limit. In-memory databases always use one worker.
 
 Like `SQLiteDatabase`, the async facade exposes read-only `path`, `configuration`, and `isOpen` properties.
 
@@ -645,7 +653,7 @@ All configuration options are public properties on `SQLiteConfiguration`, and th
 
 Set `usesURI: true` when `path` is a SQLite URI. A read-only configuration does not attempt to set `journalMode`. `additionalPragmas` are raw SQL statements run for every newly opened connection, so they must be application-controlled.
 
-`maximumConnectionCount` is normalized to at least `1`; the idle count is clamped to that limit. For `:memory:`, PoSQLite always uses one connection so one database instance observes one in-memory database.
+`maximumConnectionCount` is normalized to at least `1`. The idle count is clamped to that limit. PoSQLite keeps one connection for `:memory:` and for SQLite memory URIs such as `file::memory:` and `file:items?mode=memory` with `usesURI: true`. This also applies when `maximumIdleConnectionCount` is zero.
 
 `busyTimeoutMilliseconds` controls SQLite's lock wait. `connectionCheckoutTimeoutMilliseconds` separately controls how long an operation waits for a pooled connection; set it to `nil` to fail immediately with `SQLITE_BUSY` when the pool is exhausted.
 
@@ -661,7 +669,7 @@ SQLiteDatabase.purgeAllIdleConnections()
 SQLiteDatabase.purgeAllStatementCaches()
 ```
 
-The purge APIs affect idle connections. A statement in active use is not invalidated.
+The purge APIs leave active statements alone. For an idle in-memory database, purging connections clears cached statements and keeps the connection alive so tables and data survive. This applies to automatic purges on iOS memory warnings too.
 
 ## Errors
 

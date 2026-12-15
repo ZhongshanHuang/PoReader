@@ -1,10 +1,10 @@
 import UIKit
 
 struct DisplaySnapshot: Sendable {
-    let layout: TextLayout
+    let layout: PoText.Layout
     enum Surface: Sendable {
         case bitmap(UIImage)
-        case tiled(TextRenderer.TileMetrics)
+        case tiled(PoText.Renderer.TileMetrics)
     }
 
     let surface: Surface
@@ -13,27 +13,32 @@ struct DisplaySnapshot: Sendable {
         return nil
     }
     let origin: CGPoint
-    let attachments: [AttachmentPlacement]
+    let attachments: [PoText.AttachmentPlacement]
 
-    func hitTest(_ point: CGPoint) -> TextHit? {
+    func hitTest(_ point: CGPoint) -> PoText.Hit? {
         layout.hitTest(CGPoint(x: point.x - origin.x, y: point.y - origin.y))
     }
 }
 
 struct RenderRequest: Sendable {
-    let engine: TextLayoutEngine
+    let engine: PoText.LayoutEngine
     let text: PoText
-    let container: TextContainer
-    let environment: TextEnvironment
-    let alignment: TextVerticalAlignment
-    let cached: TextLayout?
+    let defaults: PoText.Style
+    let container: PoText.Container
+    let environment: PoText.Environment
+    let alignment: PoText.VerticalAlignment
+    let cached: PoText.Layout?
 
     var size: CGSize { CGSize(width: container.width, height: container.height) }
 
-    var needsTiles: Bool { TextRenderer.exceedsBitmapLimit(size, scale: environment.scale) }
+    var needsTiles: Bool { PoText.Renderer.exceedsBitmapLimit(size, scale: environment.scale) }
 
     func render() -> DisplaySnapshot? {
-        let layout = cached ?? engine.layoutForWorker(text, in: container, environment: environment)
+        // Merge on the render worker. Synchronous size queries only resolve
+        // attributes for the ranges they actually measure.
+        let content = text.resolvingDefaults(defaults)
+        let layout = cached?.restyled(content, environment: environment)
+            ?? engine.layoutForWorker(content, in: container, environment: environment)
         guard !Task.isCancelled else { return nil }
         let extra = max(0, size.height - layout.size.height)
         let y: CGFloat = switch alignment {
@@ -46,7 +51,7 @@ struct RenderRequest: Sendable {
         if needsTiles {
             surface = .tiled(.init(layout))
         } else {
-            guard let image = TextRenderer().image(layout, size: size, origin: origin) else { return nil }
+            guard let image = PoText.Renderer().image(layout, size: size, origin: origin) else { return nil }
             surface = .bitmap(image)
         }
         guard !Task.isCancelled else { return nil }

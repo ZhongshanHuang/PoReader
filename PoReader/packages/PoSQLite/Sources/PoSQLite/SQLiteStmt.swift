@@ -20,7 +20,7 @@ public enum SQLiteStepResult: Int32, Sendable {
     @unsafe private var stat: SQLite3Statement!
     private let sql: String?
     private let disposal: SQLiteStatementDisposal
-    var lease: SQLiteStatementLease?
+    var binding: SQLiteDatabase.ThreadBinding?
     
     deinit {
         if let statement = unsafe self.stat {
@@ -46,7 +46,7 @@ public enum SQLiteStepResult: Int32, Sendable {
     }
     
     public mutating func finalize() throws {
-        defer { self.lease = nil }
+        defer { self.binding = nil }
         try _finalize()
     }
     

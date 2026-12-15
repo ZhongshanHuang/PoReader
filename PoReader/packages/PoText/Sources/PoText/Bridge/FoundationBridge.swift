@@ -44,9 +44,9 @@ extension PoText {
             style.paint.background = attrs[.backgroundColor] as? UIColor
             style.paint.strokeWidth = attrs[.strokeWidth] as? CGFloat
             style.paint.strokeColor = attrs[.strokeColor] as? UIColor
-            style.paint.border = attrs[.border] as? TextBorder
-            style.paint.blockBorder = attrs[.blockBorder] as? TextBorder
-            if let shadow = attrs[.shadow] as? NSShadow { style.paint.shadow = TextShadow(nsShadow: shadow) }
+            style.paint.border = attrs[.border] as? Border
+            style.paint.blockBorder = attrs[.blockBorder] as? Border
+            if let shadow = attrs[.shadow] as? NSShadow { style.paint.shadow = Shadow(nsShadow: shadow) }
             if let raw = attrs[.underlineStyle] as? Int {
                 style.paint.underline = Decoration(style: .init(rawValue: raw), color: attrs[.underlineColor] as? UIColor)
             }
@@ -61,7 +61,7 @@ extension PoText {
             let start = range.location
             for index in stride(from: start, to: range.upperBound, by: attachment == nil ? range.length : 1) {
                 let end = attachment == nil ? range.upperBound : index + 1
-                runs.append(Run(range: index..<end, style: style, action: url.map { Action(link: $0) }, attachment: attachment))
+                runs.append(Run(utf16Range: index..<end, style: style, action: url.map { Action(link: $0) }, attachment: attachment))
             }
         }
         self.init(string: value.string, runs: runs)
@@ -108,7 +108,7 @@ extension PoText {
                 native.bounds = CGRect(origin: .zero, size: attachment.size)
                 attrs[.attachment] = native
             }
-            result.setAttributes(attrs, range: NSRange(run.range))
+            result.setAttributes(attrs, range: NSRange(run.utf16Range))
         }
         return NSAttributedString(attributedString: result)
     }

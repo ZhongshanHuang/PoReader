@@ -2,8 +2,8 @@ import UIKit
 
 /// One synchronous request. Native lines never escape the builder.
 struct LayoutBuilder {
-    let engine: TextLayoutEngine
-    let container: TextContainer
+    let engine: PoText.LayoutEngine
+    let container: PoText.Container
     let cancellable: Bool
 
     private var backend: any LineTypesetter.Type { engine.backend }
@@ -20,15 +20,25 @@ struct LayoutBuilder {
         var bottom: CGFloat { slot.minY + height }
     }
 
-    func make(_ text: PoText, environment: TextEnvironment, measuring: Bool) -> TextLayout {
+    func make(_ text: PoText, environment: PoText.Environment, measuring: Bool,
+              defaults: PoText.Style? = nil) -> PoText.Layout {
+        let input = TypesettingInput(text, environment: environment, backend: backend, defaults: defaults)
+        let prefix = backend.prefixLength(for: input, in: container)
+        return make(input, prefix: prefix, measuring: measuring)
+    }
+
+    private func make(_ input: TypesettingInput, prefix: Int?, measuring: Bool) -> PoText.Layout {
         let inset = container.insets
-        let source = text.typesettingString(environment, using: backend)
+        let text = input.text
+        let environment = input.environment
+        let source = input.attributedString(in: prefix.map { 0..<$0 })
         let string = source.string as NSString
-        let prefix = backend.prefixLength(for: source, in: container)
-        var rows: [Row]
-        let cursor: Int, typesetter: any LineTypesetter
-        (rows, cursor, typesetter) = placeRows(text, source: source, prefixLength: prefix)
-        let truncated = cursor < text.length
+        let typesetter = backend.init(source: source, lineLimit: container.lineLimit)
+        guard case (var rows, let cursor)? = placeRows(input, typesetter: typesetter, length: source.length) else {
+            // A guessed prefix was too short. Never expose its artificial last line.
+            return make(input, prefix: nil, measuring: measuring)
+        }
+        let truncated = cursor < text.utf16Count
         var replacement: Truncator.Result?
         var token = PoText()
         if truncated, case .clip = container.truncation {
@@ -36,15 +46,12 @@ struct LayoutBuilder {
         } else if truncated && !(cancellable && Task.isCancelled) {
             while var last = rows.popLast() {
                 if cancellable && Task.isCancelled { break }
-                let base = text.runs[text.runIndex(at: last.start)].style
-                token = PoText(style: .init(font: base.typography.font, color: base.paint.foreground)) {
-                    container.truncation.token
-                }
+                token = container.truncation.token.firstLineToken(inheriting: input.style(at: last.start))
                 let start = last.start
                 let end = start + last.shape.length
                 let marker = token.typesettingString(environment, using: backend)
                 func truncate(_ width: CGFloat) -> Truncator.Result {
-                    Truncator(typesetter: typesetter, source: source, start: start, visibleEnd: end,
+                    Truncator(typesetter: typesetter, input: input, source: source, start: start, visibleEnd: end,
                               width: width, displayStart: start).truncate(container.truncation, token: marker)
                 }
                 var result = truncate(last.slot.width)
@@ -58,8 +65,8 @@ struct LayoutBuilder {
             }
         }
 
-        var lines = [TextLine]()
-        var segments = [TextIndexMap.Segment]()
+        var lines = [PoText.Line]()
+        var segments = [PoText.IndexMap.Segment]()
         let usedWidth = rows.reduce(CGFloat.zero) { max($0, $1.slot.minX + $1.shape.width) }
         var sourceEnd = 0
         for (index, row) in rows.enumerated() {
@@ -84,55 +91,44 @@ struct LayoutBuilder {
         func ceilPixel(_ value: CGFloat) -> CGFloat { ceil(value * environment.scale) / environment.scale }
         let size = rows.isEmpty ? .zero : CGSize(width: ceilPixel(usedWidth + inset.right),
                                                  height: ceilPixel((rows.last?.bottom ?? 0) + inset.bottom))
-        return TextLayout(engine: engine, text: text, container: container, environment: environment, size: size,
+        return PoText.Layout(engine: engine, text: text, container: container, environment: environment, size: size,
                           lines: lines, indexMap: .init(segments: segments), isTruncated: truncated, token: token)
     }
 
-    private func placeRows(_ text: PoText, source: NSAttributedString, prefixLength: Int?) ->
-        (rows: [Row], cursor: Int, typesetter: any LineTypesetter) {
-        let input = prefixLength.map { source.attributedSubstring(from: NSRange(location: 0, length: $0)) } ?? source
-        let typesetter = backend.init(source: input, lineLimit: container.lineLimit)
-        let string = source.string as NSString
+    private func placeRows(_ input: TypesettingInput, typesetter: any LineTypesetter, length: Int) ->
+        (rows: [Row], cursor: Int)? {
         let inset = container.insets
         var rows = [Row]()
         var y = inset.top
-        var cursor = 0
-        var paragraph = PoText.ParagraphStyle()
-        var newParagraph = true
+        var cursor = LineCursor(input)
         let maxLines = max(0, container.lineLimit ?? Int.max)
 
-        while width > 0, width.isFinite, cursor < input.length, rows.count < maxLines, y < limit {
+        while width > 0, width.isFinite, cursor.offset < length, rows.count < maxLines, y < limit {
             if cancellable && Task.isCancelled { break }
-            if newParagraph { paragraph = text.runs[text.runIndex(at: cursor)].style.paragraph }
             // Probe the first point of the band before shaping. A continuous exclusion
             // then uses one TextKit page, even for hundreds of consecutive lines.
             guard let slot = availableSlot(at: y, height: 1) else { break }
             func shape(_ width: CGFloat) -> any ShapedLine {
-                typesetter.line(at: cursor, width: width, byCharacter: paragraph.wrapsByCharacter == true)
+                cursor.line(using: typesetter, width: width)
             }
-            var row = Row(start: cursor, slot: slot, style: paragraph, shape: shape(slot.width))
+            var row = Row(start: cursor.offset, slot: slot, style: cursor.paragraph, shape: shape(slot.width))
             guard fit(&row, reshape: shape) else { break }
-            // Never publish the artificial last line, even if its height
-            // would cause overflow. Retry from the beginning with full context.
-            if let prefixLength, row.shape.length == 0 || cursor + 2 * row.shape.length >= prefixLength {
-                return placeRows(text, source: source, prefixLength: nil)
-            }
+            if cursor.needsFullInput(row.shape, length: length) { return nil }
             guard row.shape.length > 0, row.bottom <= limit + 0.001 else { break }
             rows.append(row)
             // A typesetter can force a single oversize cluster into a narrow slot.
             // Keep it as a truncation candidate, never publish an off-screen control.
-            if row.shape.width > row.slot.width + 0.001 {
+            if row.shape.exceeds(width: row.slot.width) {
                 if case .clip = container.truncation { rows.removeLast() }
                 break
             }
-            cursor += row.shape.length
-            newParagraph = (CharacterSet.newlines as NSCharacterSet).characterIsMember(string.character(at: cursor - 1))
-            if paragraph.alignment == .justified, !newParagraph, cursor < text.length, container.width.isFinite {
+            cursor.advance(row.shape)
+            if cursor.shouldJustify, container.width.isFinite {
                 rows[rows.count - 1].shape = row.shape.justified(to: row.slot.width)
             }
-            y = row.bottom + paragraph.spacing(afterParagraph: newParagraph)
+            y = row.bottom + cursor.spacing
         }
-        return (rows, cursor, typesetter)
+        return (rows, cursor.offset)
     }
 
     /// A change of width can expose taller glyphs. Only grow the checked band

@@ -43,8 +43,8 @@ extension NSString {
                               _ body: (PageLayout) -> Bool) -> Bool {
         guard length > 0, constraintSize.width > 0, constraintSize.height > 0 else { return true }
         let text = PoText(NSAttributedString(string: self as String, attributes: attributes))
-        return text.enumeratePages(in: constraintSize, environment: TextEnvironment(scale: 1)) { page in
-            body(PageLayout(range: NSRange(page.range), usedSize: computesUsedSize ? page.size : .zero))
+        return text.enumeratePages(in: constraintSize, environment: PoText.Environment(scale: 1)) { page in
+            body(PageLayout(range: NSRange(page.utf16Range), usedSize: computesUsedSize ? page.size : .zero))
         }
     }
 }

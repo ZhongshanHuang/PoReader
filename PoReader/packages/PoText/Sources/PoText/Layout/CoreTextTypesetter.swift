@@ -5,10 +5,10 @@ struct CoreTextTypesetter: LineTypesetter {
     private let typesetter: CTTypesetter
     private let string: NSString
 
-    static func prefixLength(for source: NSAttributedString, in container: TextContainer) -> Int? {
-        // For multi-line layouts, copying an attributed prefix can cost more
-        // than letting CTTypesetter break the original string on demand.
-        guard container.lineLimit == 1 else { return nil }
+    static func prefixLength(for source: TypesettingInput, in container: PoText.Container) -> Int? {
+        // For uniform multi-line text CTTypesetter already breaks on demand.
+        // With many runs, avoiding hidden attribute conversion pays off.
+        guard container.lineLimit == 1 || source.text.runs.count >= 128 else { return nil }
         return source.layoutPrefixLength(in: container)
     }
 
@@ -107,14 +107,27 @@ private struct CoreTextLine: ShapedLine {
             let range = CTRunGetStringRange(run)
             var glyphs = [CGGlyph](repeating: 0, count: count)
             var positions = [CGPoint](repeating: .zero, count: count)
-            var advances = [CGSize](repeating: .zero, count: count)
-            var indices = [CFIndex](repeating: 0, count: count)
             CTRunGetGlyphs(run, all, &glyphs)
             CTRunGetPositions(run, all, &positions)
-            CTRunGetAdvances(run, all, &advances)
-            CTRunGetStringIndices(run, all, &indices)
+            // Only glyphs and positions escape. Borrow the run's other buffers
+            // while building clusters and copy only if Core Text cannot lend them.
+            defer { withExtendedLifetime(run) {} }
+            let advances = CTRunGetAdvancesPtr(run)
+            let indices = CTRunGetStringIndicesPtr(run)
+            var copiedAdvances = [CGSize]()
+            var copiedIndices = [CFIndex]()
+            if advances == nil {
+                copiedAdvances = Array(repeating: .zero, count: count)
+                CTRunGetAdvances(run, all, &copiedAdvances)
+            }
+            if indices == nil {
+                copiedIndices = Array(repeating: 0, count: count)
+                CTRunGetStringIndices(run, all, &copiedIndices)
+            }
+            func sourceIndex(_ i: Int) -> Int { indices?[i] ?? copiedIndices[i] }
             var bounds = CGRect.null
             var clusters: [GlyphFragment.Cluster] = []
+            clusters.reserveCapacity(count)
             let isAttachment = attrs[kCTRunDelegateAttributeName] != nil
             var ascent: CGFloat = 0, descent: CGFloat = 0
             CTRunGetTypographicBounds(run, all, &ascent, &descent, nil)
@@ -123,13 +136,23 @@ private struct CoreTextLine: ShapedLine {
             let end = range.location + range.length
             let rtl = CTRunGetStatus(run).contains(.rightToLeft)
             for i in 0..<count {
-                let box = CGRect(x: rect.minX + positions[i].x, y: y, width: advances[i].width, height: h)
+                let box = CGRect(x: rect.minX + positions[i].x, y: y,
+                                 width: (advances?[i] ?? copiedAdvances[i]).width, height: h)
                 bounds = bounds.union(box)
-                let index = indices[i]
+                let index = sourceIndex(i)
                 guard index >= 0, index < string.length else { continue }
-                let composed = string.rangeOfComposedCharacterSequence(at: index)
+                // Interior printable ASCII with ASCII neighbours is always a
+                // standalone grapheme. Keep ligatures via the next glyph index.
+                let composed: NSRange
+                if (32...126).contains(string.character(at: index)),
+                   index == 0 || string.character(at: index - 1) < 128,
+                   index + 1 == string.length || string.character(at: index + 1) < 128 {
+                    composed = NSRange(location: index, length: 1)
+                } else {
+                    composed = string.rangeOfComposedCharacterSequence(at: index)
+                }
                 let next = rtl ? i - 1 : i + 1
-                let upper = max(composed.upperBound, indices.indices.contains(next) ? indices[next] : end)
+                let upper = max(composed.upperBound, (0..<count).contains(next) ? sourceIndex(next) : end)
                 let logical = (composed.location + delta)..<(upper + delta)
                 if let last = clusters.last, last.range.lowerBound == logical.lowerBound {
                     clusters[clusters.count - 1] = .init(range: logical.lowerBound..<max(logical.upperBound, last.range.upperBound),

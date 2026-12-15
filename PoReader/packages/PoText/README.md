@@ -1,7 +1,7 @@
 # PoText
 
 PoText builds rich text in Swift, lays it out with Core Text or TextKit 1 and displays it in UIKit.
-The package requires Swift 6.2 and iOS 15 or later. The public API has changed.
+The package requires Swift Tools 6.4 or later and supports iOS 15 and later.
 See [Rendering](Docs/Rendering.md) for ownership, range semantics, limits and tests.
 
 ## Compose text
@@ -42,6 +42,14 @@ status.text = PoText {
 }
 ```
 
+Use properties when configuring an existing view.
+
+```swift
+status.font = .body
+status.textColor = .secondaryLabel
+status.textAlignment = .center
+```
+
 Set `label.defaultStyle` to replace all defaults. Use `label.text` for the
 original value and `label.displayedLayout?.text` for the committed styles.
 To override explicit colors throughout the current text, use
@@ -74,8 +82,11 @@ let more = PoText {
 label.configuration.truncation = .tail(more)
 ```
 
-Labels default to one line. Use `nil` for unlimited lines. Head, middle and tail
-truncation accept custom text. A hit on a token has origin `.token` and its range
+Labels default to `.singleLine`. Standalone containers and `PoText.Container.Configuration()`
+default to `.unlimited`. Set `lineLimit` to `nil` for unlimited lines.
+Head, middle and tail truncation accept custom text. Both engines use only
+the text before the first hard line break in a token.
+A hit on a token has origin `.token` and its range
 is relative to the token. A visible suffix retains the original source offsets.
 
 ## Handle interactions
@@ -97,9 +108,14 @@ separately accessible. Supply accessible names in your view factories.
 
 ## Measure and precompute
 
+Use `article.sizeThatFits(width: 280, lineLimit: 3)` for a synchronous size query.
+Use `PoText.Container(width: 280, configuration: label.configuration)` to match
+the view. Calling `display(_:)` replaces the label's current text **and**
+configuration, including its line limit.
+
 ```swift
-let container = TextContainer(width: 280, lineLimit: 3)
-let environment = TextEnvironment(traits: label.traitCollection)
+let container = PoText.Container(width: 280, lineLimit: 3)
+let environment = PoText.Environment(traits: label.traitCollection)
 let engine = label.engine
 let size = engine.measure(article, in: container, environment: environment)
 
@@ -118,28 +134,44 @@ rendering includes image attachments. UIKit controls are hosted only by a view.
 Pass the destination trait collection when precomputing from a worker.
 
 For Swift string indices use `layout.rects(for: range)` with a range from
-`layout.text.string`. The integer overload counts UTF-16 code units.
-`TextContainer(width: 280, configuration: label.configuration)` shares label
-settings. Precompute with matching styles if you also use label defaults.
+`layout.text.string`. Use `rects(forUTF16Range:in:)` with `run.utf16Range` or `hit.utf16Range`.
+Use `text.utf16Count` for the document length in those units.
+Precompute with matching styles if you also use label defaults.
 
 Labels exceeding 16 Mi pixels draw in tiles. Standalone `layout.render()`
-still returns `nil` above this limit. Use `TextRenderer.draw` to supply a context.
+still returns `nil` above this limit. Draw into an existing context with
+`PoText.Renderer().draw(layout, in: context)`.
 
 ## Paginate a document
 
 ```swift
 let pageSize = CGSize(width: 350, height: 700)
 article.enumeratePages(in: pageSize) { page in
-    print(page.range, page.size)
+    print(page.utf16Range, page.size, page.isOversized)
     return true
 }
 ```
 
-The synchronous Core Text paginator shares a typesetter across all pages and
-returns UTF-16 ranges in the original string. Return `false` to stop early.
+The synchronous Core Text paginator returns UTF-16 ranges in the original
+string. It reuses the typesetter and may expand a short initial input once.
+Return `false` to stop early.
 For reading views, use the same font, paragraph style and width, unlimited
 lines, top alignment and `.clip`. A paragraph imported with `.byCharWrapping`
-wraps at character boundaries. Choose a page large enough for a full line.
+wraps at character boundaries. A line wider or taller than the page occupies
+a separate page with `isOversized == true`. Allow at least its reported size
+or adjust the content before displaying it. Later text starts on the next page.
+
+## Text decorations
+
+Underlines and strikethroughs support dash patterns and `.byWord`. Use
+`PoText.Border` for borders and `PoText.Shadow` for shadows. Foundation's
+`NSShadow` lacks a blend mode, so reimport uses `.normal`.
+
+```swift
+let heading = PoText("New arrivals")
+    .underline([.single, .patternDash, .byWord])
+    .shadow(.init(color: .gray, blur: 2, blendMode: .multiply))
+```
 
 ## Attach controls
 
@@ -174,4 +206,4 @@ Hosted views and layers round-trip through NSAttributedString as placeholders
 with their original size and alignment.
 Swift AttributedString conversion can drop PoText-specific keys.
 
-See [PoReader pagination](../../Pagination.md) for the integrated benchmark.
+Open `PoLabelDemo/PoLabelDemo.xcodeproj` to try the updated examples.

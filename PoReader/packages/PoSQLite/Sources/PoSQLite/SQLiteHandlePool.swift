@@ -2,34 +2,30 @@ import Foundation
 import SQLite3
 
 final class SQLiteHandlePool: @unchecked Sendable {
-    struct Key: Hashable, Sendable {
-        let path: String
-        let configuration: SQLiteConfiguration
-    }
-    
     private static let pools = SQLiteMutex<[ObjectIdentifier: SQLiteHandlePool]>([:])
     private static let maxHardwareConcurrency = ProcessInfo.processInfo.processorCount
-    
-    static func makeHandlePool(with path: String, configuration: SQLiteConfiguration) -> SQLiteHandlePoolReference {
-        let key = Key(path: path, configuration: configuration)
-        let pool = SQLiteHandlePool(key: key)
-        let identity = ObjectIdentifier(pool)
 
-        pools.withLock { pools in
-            pools[identity] = pool
+    /// Each database owns exactly one registration in the global purge list.
+    struct Registration: ~Copyable, Sendable {
+        let pool: SQLiteHandlePool
+
+        init(path: String, configuration: SQLiteConfiguration) {
+            let pool = SQLiteHandlePool(path: path, configuration: configuration)
+            self.pool = pool
+            pools.withLock { $0[ObjectIdentifier(pool)] = pool }
         }
-        return SQLiteHandlePoolReference(pool) {
-            _ = Self.pools.withLock { pools in
-                pools.removeValue(forKey: identity)
-            }
+
+        deinit {
+            let identity = ObjectIdentifier(pool)
+            _ = pools.withLock { $0.removeValue(forKey: identity) }
         }
     }
-    
-    
-    typealias HandleWrap = SQLiteHandle
-    let key: Key
-    var path: String { key.path }
-    var configuration: SQLiteConfiguration { key.configuration }
+
+    let path: String
+    let configuration: SQLiteConfiguration
+    let maximumConnectionCount: Int
+    private let maximumIdleConnectionCount: Int
+    private let isInMemory: Bool
     private let writeLock = SQLiteMutex<Void>(())
 
     func withWriteLock<T>(_ body: () throws -> T) rethrows -> T {
@@ -37,144 +33,133 @@ final class SQLiteHandlePool: @unchecked Sendable {
             try body()
         }
     }
-    
+
+    // All mutable pool state is protected by stateLock. Opening connections count
+    // against the limit but cannot satisfy open() until SQLite setup succeeds.
     private let stateLock = ConditionLock()
-    private let maximumConnectionCount: Int
-    private let maximumIdleConnectionCount: Int
-    private var idleHandles: [HandleWrap] = []
-    private var aliveHandleCount = 0
-    private var activeHandleUseCount = 0
+    private var idleHandles: [SQLiteHandle] = []
+    private var checkedOutCount = 0
+    private var openingCount = 0
     private var closed = false
-    
-    private init(key: Key) {
-        self.key = key
-        self.maximumConnectionCount = Self.maximumConnectionCount(for: key)
-        self.maximumIdleConnectionCount = Self.maximumIdleConnectionCount(for: key)
-        self.idleHandles.reserveCapacity(maximumIdleConnectionCount)
-    }
-    
-    var isDrained: Bool {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        return aliveHandleCount == 0
+
+    private var openCount: Int { checkedOutCount + idleHandles.count }
+
+    private init(path: String, configuration: SQLiteConfiguration) {
+        self.path = path
+        self.configuration = configuration
+        isInMemory = configuration.isInMemoryDatabase(path)
+        maximumConnectionCount = isInMemory ? 1 : max(1, configuration.maximumConnectionCount)
+        maximumIdleConnectionCount = isInMemory ? 1 : min(maximumConnectionCount, max(0, configuration.maximumIdleConnectionCount))
     }
 
-    var isClosed: Bool {
+    var isOpen: Bool {
         stateLock.lock()
         defer { stateLock.unlock() }
-        return closed
+        return !closed && openCount > 0
     }
-    
-    func fillOne() throws {
-        let count = try reserveHandleUseForGeneration()
+
+    func open() throws {
+        stateLock.lock()
+        while !closed && openCount == 0 && openingCount > 0 {
+            stateLock.wait()
+        }
+        guard !closed else {
+            stateLock.unlock()
+            throw databaseClosedError()
+        }
+        guard openCount == 0 else {
+            stateLock.unlock()
+            return
+        }
+        _ = try openLeaseAndUnlock()
+    }
+
+    func checkout() throws -> SQLitePooledHandleLease {
+        var deadline: UInt64?
+        stateLock.lock()
+        while !closed {
+            if let handle = idleHandles.popLast() {
+                checkedOutCount += 1
+                stateLock.unlock()
+                return SQLitePooledHandleLease(handle, pool: self)
+            }
+            if openCount + openingCount < maximumConnectionCount {
+                return try openLeaseAndUnlock()
+            }
+
+            if deadline == nil { deadline = checkoutDeadline() }
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard let deadline, deadline > now else {
+                stateLock.unlock()
+                throw maximumConnectionCountError()
+            }
+            stateLock.wait(timeout: TimeInterval(deadline - now) / 1_000_000_000)
+        }
+        stateLock.unlock()
+        throw databaseClosedError()
+    }
+
+    // Called with stateLock held. Reserve capacity before doing filesystem I/O outside the lock.
+    private func openLeaseAndUnlock() throws -> SQLitePooledHandleLease {
+        openingCount += 1
+        let count = openCount + openingCount
+        stateLock.unlock()
         warnIfNeeded(aliveHandleCount: count)
 
-        let handle: HandleWrap
+        let handle = SQLiteHandle(withPath: path, configuration: configuration)
         do {
-            handle = try generate()
+            try handle.open()
         } catch {
-            releaseReservedHandleUse()
+            stateLock.lock()
+            openingCount -= 1
+            stateLock.broadcast()
+            stateLock.unlock()
             throw error
         }
 
-        storeGeneratedIdleHandle(handle)
-    }
-    
-    func flowOut() throws -> SQLitePooledHandleLease {
-        var deadline: UInt64?
-        var didResolveDeadline = false
-        func resolvedDeadline() -> UInt64? {
-            if !didResolveDeadline {
-                deadline = checkoutDeadline()
-                didResolveDeadline = true
-            }
-            return deadline
-        }
-
-        while true {
-            stateLock.lock()
-
-            if closed {
-                stateLock.unlock()
-                throw databaseClosedError()
-            }
-
-            if let handle = idleHandles.popLast() {
-                activeHandleUseCount += 1
-                stateLock.unlock()
-                return SQLitePooledHandleLease(handle, onReturn: { self.flowBack(handle) })
-            }
-
-            if aliveHandleCount < maximumConnectionCount {
-                aliveHandleCount += 1
-                activeHandleUseCount += 1
-                let count = aliveHandleCount
-                stateLock.unlock()
-                warnIfNeeded(aliveHandleCount: count)
-
-                let handle: HandleWrap
-                do {
-                    handle = try generate()
-                } catch {
-                    releaseReservedHandleUse()
-                    throw error
-                }
-                return SQLitePooledHandleLease(handle, onReturn: { self.flowBack(handle) })
-            }
-
-            guard let deadline = resolvedDeadline() else {
-                stateLock.unlock()
-                throw maximumConnectionCountError()
-            }
-
-            let now = DispatchTime.now().uptimeNanoseconds
-            guard deadline > now else {
-                stateLock.unlock()
-                throw maximumConnectionCountError()
-            }
-
-            let timeout = TimeInterval(deadline - now) / 1_000_000_000
-            stateLock.wait(timeout: timeout)
-            stateLock.unlock()
-        }
-    }
-    
-    private func flowBack(_ handleWrap: HandleWrap) {
         stateLock.lock()
-        assert(activeHandleUseCount > 0)
-        activeHandleUseCount -= 1
-        if closed || idleHandles.count >= maximumIdleConnectionCount {
-            assert(aliveHandleCount > 0)
-            aliveHandleCount -= 1
-        } else {
-            idleHandles.append(handleWrap)
+        openingCount -= 1
+        checkedOutCount += 1
+        stateLock.broadcast()
+        stateLock.unlock()
+        return SQLitePooledHandleLease(handle, pool: self)
+    }
+
+    func checkin(_ handle: SQLiteHandle) {
+        stateLock.lock()
+        assert(checkedOutCount > 0)
+        checkedOutCount -= 1
+        if !closed && idleHandles.count < maximumIdleConnectionCount {
+            idleHandles.append(handle)
         }
         stateLock.broadcast()
         stateLock.unlock()
     }
-    
-    private func generate() throws -> HandleWrap {
-        let handle = SQLiteHandle(withPath: path, configuration: configuration)
-        try handle.open()
-        return handle
-    }
-    
-    typealias OnDrained = () throws -> Void
-
-    func close(onClosed: OnDrained) rethrows {
-        var discardedHandles = closeAndDrainIdleHandles()
-        discardedHandles.removeAll()
-        try onClosed()
-    }
 
     func close() {
-        var discardedHandles = closeAndDrainIdleHandles()
-        discardedHandles.removeAll()
+        stateLock.lock()
+        closed = true
+        var discarded: [SQLiteHandle] = []
+        swap(&discarded, &idleHandles)
+        stateLock.broadcast()
+        while checkedOutCount > 0 || openingCount > 0 {
+            stateLock.wait()
+        }
+        stateLock.unlock()
+        discarded.removeAll()
     }
 
     func purgeFreeHandles() {
-        var discardedHandles = removeIdleHandles()
-        discardedHandles.removeAll()
+        // Dropping the last in-memory connection would destroy the database.
+        if isInMemory {
+            purgeStatementCaches()
+            return
+        }
+        var discarded: [SQLiteHandle] = []
+        stateLock.lock()
+        swap(&discarded, &idleHandles)
+        stateLock.unlock()
+        discarded.removeAll()
     }
 
     func purgeStatementCaches() {
@@ -194,7 +179,7 @@ final class SQLiteHandlePool: @unchecked Sendable {
         }
         return total
     }
-    
+
     static func purgeFreeHandlesInAllPools() {
         let handlePools = pools.withLock { pools in
             Array(pools.values)
@@ -208,7 +193,6 @@ final class SQLiteHandlePool: @unchecked Sendable {
         }
         handlePools.forEach { $0.purgeStatementCaches() }
     }
-
 }
 
 private extension SQLiteHandlePool {
@@ -217,84 +201,10 @@ private extension SQLiteHandlePool {
             return nil
         }
         let now = DispatchTime.now().uptimeNanoseconds
-        let (nanoseconds, multiplicationOverflow) = UInt64(milliseconds).multipliedReportingOverflow(by: 1_000_000)
+        let (nanoseconds, multiplicationOverflow) = UInt64(max(0, milliseconds)).multipliedReportingOverflow(by: 1_000_000)
         guard !multiplicationOverflow else { return UInt64.max }
         let (deadline, additionOverflow) = now.addingReportingOverflow(nanoseconds)
         return additionOverflow ? UInt64.max : deadline
-    }
-
-    func reserveHandleUseForGeneration() throws -> Int {
-        stateLock.lock()
-        if closed {
-            stateLock.unlock()
-            throw databaseClosedError()
-        }
-
-        guard aliveHandleCount < maximumConnectionCount else {
-            stateLock.unlock()
-            throw maximumConnectionCountError()
-        }
-
-        aliveHandleCount += 1
-        activeHandleUseCount += 1
-        let count = aliveHandleCount
-        stateLock.unlock()
-        return count
-    }
-
-    func releaseReservedHandleUse() {
-        stateLock.lock()
-        assert(activeHandleUseCount > 0)
-        assert(aliveHandleCount > 0)
-        activeHandleUseCount -= 1
-        aliveHandleCount -= 1
-        stateLock.broadcast()
-        stateLock.unlock()
-    }
-
-    func storeGeneratedIdleHandle(_ handle: HandleWrap) {
-        stateLock.lock()
-        assert(activeHandleUseCount > 0)
-        activeHandleUseCount -= 1
-        if closed || idleHandles.count >= maximumIdleConnectionCount {
-            assert(aliveHandleCount > 0)
-            aliveHandleCount -= 1
-        } else {
-            idleHandles.append(handle)
-        }
-        stateLock.broadcast()
-        stateLock.unlock()
-    }
-
-    func closeAndDrainIdleHandles() -> [HandleWrap] {
-        stateLock.lock()
-        closed = true
-        let discardedHandles = takeIdleHandlesLocked()
-        stateLock.broadcast()
-
-        while activeHandleUseCount > 0 {
-            stateLock.wait()
-        }
-
-        stateLock.unlock()
-        return discardedHandles
-    }
-
-    func removeIdleHandles() -> [HandleWrap] {
-        stateLock.lock()
-        let discardedHandles = takeIdleHandlesLocked()
-        stateLock.broadcast()
-        stateLock.unlock()
-        return discardedHandles
-    }
-
-    func takeIdleHandlesLocked() -> [HandleWrap] {
-        var discardedHandles: [HandleWrap] = []
-        swap(&discardedHandles, &idleHandles)
-        idleHandles.reserveCapacity(maximumIdleConnectionCount)
-        assert(aliveHandleCount >= discardedHandles.count)
-        aliveHandleCount -= discardedHandles.count
-        return discardedHandles
     }
 
     func warnIfNeeded(aliveHandleCount count: Int) {
@@ -319,13 +229,5 @@ private extension SQLiteHandlePool {
             description: "Database is closed.",
             operation: "open_handle"
         )
-    }
-
-    static func maximumConnectionCount(for key: Key) -> Int {
-        key.path == ":memory:" ? 1 : key.configuration.maximumConnectionCount
-    }
-
-    static func maximumIdleConnectionCount(for key: Key) -> Int {
-        key.path == ":memory:" ? 1 : key.configuration.maximumIdleConnectionCount
     }
 }

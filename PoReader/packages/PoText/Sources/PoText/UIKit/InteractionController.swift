@@ -4,7 +4,7 @@ import UIKit
 final class InteractionController {
     private enum State {
         case idle
-        case pressing(TextHit, CGPoint)
+        case pressing(PoText.Hit, CGPoint)
         case consumed
     }
 
@@ -20,7 +20,7 @@ final class InteractionController {
         self.label = label
         state = .pressing(hit, point)
         let path = CGMutablePath()
-        for rect in snapshot.layout.rects(for: hit.range, in: hit.position.origin) {
+        for rect in snapshot.layout.rects(forUTF16Range: hit.utf16Range, in: hit.position.origin) {
             path.addRoundedRect(in: rect.offsetBy(dx: snapshot.origin.x, dy: snapshot.origin.y),
                                 cornerWidth: 3, cornerHeight: 3)
         }

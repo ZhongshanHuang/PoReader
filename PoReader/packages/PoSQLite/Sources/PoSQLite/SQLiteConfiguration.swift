@@ -193,6 +193,16 @@ extension SQLiteConfiguration {
         return statements
     }
 
+    func isInMemoryDatabase(_ path: String) -> Bool {
+        if path == ":memory:" { return true }
+        guard usesURI, path.hasPrefix("file:"), let uri = URLComponents(string: path) else {
+            return false
+        }
+        return uri.path == ":memory:" || uri.queryItems?.contains {
+            $0.name == "mode" && $0.value == "memory"
+        } == true
+    }
+
     func shouldCreateContainingDirectory(for path: String) -> Bool {
         guard accessMode == .readWriteCreate else { return false }
         guard path != ":memory:" else { return false }

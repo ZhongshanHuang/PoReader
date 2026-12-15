@@ -839,32 +839,25 @@ final class PoSQLiteTests: XCTestCase {
             .appendingPathExtension("sqlite")
         let database = AsyncSQLiteDatabase(fileURL: url)
 
-        do {
-            try await database.migrate([
-                SQLiteMigration(version: 1) { transaction in
-                    try transaction.execute("CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT, value INTEGER NOT NULL);")
-                },
-            ])
-            let insertion = try await database.executeResult("INSERT INTO items (value) VALUES (\(1))")
-            XCTAssertEqual(insertion.lastInsertRowID, 1)
-            try await database.withTransaction { transaction in
-                try transaction.execute("INSERT INTO items (value) VALUES (\(2))")
-            }
+        defer { await cleanup(database: database, url: url) }
 
-            let mainThreadFlags = try await database.fetch("SELECT value FROM items") { _ in
-                Thread.isMainThread
-            }
-            XCTAssertEqual(mainThreadFlags, [false, false])
-            let count = try await database.scalar("SELECT COUNT(*) FROM items", as: Int.self)
-            XCTAssertEqual(count, 2)
-            try await database.close()
-        } catch {
-            try? await database.close()
-            removeDatabaseFiles(at: url)
-            throw error
+        try await database.migrate([
+            SQLiteMigration(version: 1) { transaction in
+                try transaction.execute("CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT, value INTEGER NOT NULL);")
+            },
+        ])
+        let insertion = try await database.executeResult("INSERT INTO items (value) VALUES (\(1))")
+        XCTAssertEqual(insertion.lastInsertRowID, 1)
+        try await database.withTransaction { transaction in
+            try transaction.execute("INSERT INTO items (value) VALUES (\(2))")
         }
 
-        removeDatabaseFiles(at: url)
+        let mainThreadFlags = try await database.fetch("SELECT value FROM items") { _ in
+            Thread.isMainThread
+        }
+        XCTAssertEqual(mainThreadFlags, [false, false])
+        let count = try await database.scalar("SELECT COUNT(*) FROM items", as: Int.self)
+        XCTAssertEqual(count, 2)
     }
 
     func testAsyncDatabaseSupportsStreamingBorrowedAndPreparedAPIs() async throws {
@@ -873,51 +866,44 @@ final class PoSQLiteTests: XCTestCase {
             .appendingPathExtension("sqlite")
         let database = AsyncSQLiteDatabase(fileURL: url)
 
-        do {
-            try await database.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, value INTEGER NOT NULL);")
-            try await database.execute("INSERT INTO items (value) VALUES (\(1)), (\(2));")
+        defer { await cleanup(database: database, url: url) }
 
-            let copiedValues = ArrayRecorder<Int>()
-            try await database.forEachRow("SELECT value FROM items ORDER BY id") { row in
-                copiedValues.append(try row.require("value", as: Int.self))
-            }
-            XCTAssertEqual(copiedValues.values, [1, 2])
+        try await database.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, value INTEGER NOT NULL);")
+        try await database.execute("INSERT INTO items (value) VALUES (\(1)), (\(2));")
 
-            let borrowedValues = ArrayRecorder<Int>()
-            try await database.forEachBorrowedRow("SELECT value FROM items ORDER BY id") { row in
-                borrowedValues.append(try row.require("value", as: Int.self))
-            }
-            XCTAssertEqual(borrowedValues.values, [1, 2])
-
-            let firstBorrowed = try await database.fetchOneBorrowed(
-                "SELECT value FROM items ORDER BY id"
-            ) { row in
-                try row.require("value", as: Int.self)
-            }
-            XCTAssertEqual(firstBorrowed, 1)
-
-            let preparedValue = try await database.withPreparedStatement(
-                "SELECT value FROM items WHERE id = ?"
-            ) { statement in
-                try statement.bind(position: 1, 2)
-                guard try statement.step() == .row else { return SQLiteValue.null }
-                return try statement.columnValue(position: 0)
-            }
-            XCTAssertEqual(preparedValue, .integer(2))
-
-            let namedValue = try await database.scalar(
-                SQL("SELECT value FROM items WHERE value = :value", namedParameters: [":value": .integer(1)]),
-                as: Int.self
-            )
-            XCTAssertEqual(namedValue, 1)
-            try await database.close()
-        } catch {
-            try? await database.close()
-            removeDatabaseFiles(at: url)
-            throw error
+        let copiedValues = ArrayRecorder<Int>()
+        try await database.forEachRow("SELECT value FROM items ORDER BY id") { row in
+            copiedValues.append(try row.require("value", as: Int.self))
         }
+        XCTAssertEqual(copiedValues.values, [1, 2])
 
-        removeDatabaseFiles(at: url)
+        let borrowedValues = ArrayRecorder<Int>()
+        try await database.forEachBorrowedRow("SELECT value FROM items ORDER BY id") { row in
+            borrowedValues.append(try row.require("value", as: Int.self))
+        }
+        XCTAssertEqual(borrowedValues.values, [1, 2])
+
+        let firstBorrowed = try await database.fetchOneBorrowed(
+            "SELECT value FROM items ORDER BY id"
+        ) { row in
+            try row.require("value", as: Int.self)
+        }
+        XCTAssertEqual(firstBorrowed, 1)
+
+        let preparedValue = try await database.withPreparedStatement(
+            "SELECT value FROM items WHERE id = ?"
+        ) { statement in
+            try statement.bind(position: 1, 2)
+            guard try statement.step() == .row else { return SQLiteValue.null }
+            return try statement.columnValue(position: 0)
+        }
+        XCTAssertEqual(preparedValue, .integer(2))
+
+        let namedValue = try await database.scalar(
+            SQL("SELECT value FROM items WHERE value = :value", namedParameters: [":value": .integer(1)]),
+            as: Int.self
+        )
+        XCTAssertEqual(namedValue, 1)
     }
 
     func testBorrowedRowAPIsReadValuesAndBlobSpans() throws {
@@ -1333,6 +1319,15 @@ private extension PoSQLiteTests {
 
     func cleanup(database: SQLiteDatabase, url: URL) {
         try? database.close()
+        removeDatabaseFiles(at: url)
+    }
+
+    func cleanup(database: AsyncSQLiteDatabase, url: URL) async {
+        do {
+            try await database.close()
+        } catch {
+            XCTFail("Failed to close test database: \(error)")
+        }
         removeDatabaseFiles(at: url)
     }
 

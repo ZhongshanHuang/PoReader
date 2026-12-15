@@ -29,7 +29,7 @@ final class AttachmentHost {
 
     private struct Key: Hashable {
         let content: PoText.Attachment.Content
-        let position: TextPosition
+        let position: PoText.Position
     }
 
     private var mounted: [Key: Object] = [:]

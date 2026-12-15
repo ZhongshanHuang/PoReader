@@ -1,6 +1,6 @@
 import UIKit
 
-/// Local to one synchronous call. Never store a TextKit object in a TextLayout.
+/// Local to one synchronous call. Never store a TextKit object in a PoText.Layout.
 final class TextKit1Typesetter: LineTypesetter {
     private let source: NSAttributedString
     private let lineLimit: Int?
@@ -29,7 +29,7 @@ final class TextKit1Typesetter: LineTypesetter {
         return next.line(at: 0)
     }
 
-    static func prefixLength(for source: NSAttributedString, in container: TextContainer) -> Int? {
+    static func prefixLength(for source: TypesettingInput, in container: PoText.Container) -> Int? {
         source.layoutPrefixLength(in: container)
     }
 

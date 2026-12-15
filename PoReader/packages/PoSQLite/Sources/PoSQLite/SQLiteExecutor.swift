@@ -29,40 +29,14 @@ public extension SQLiteExecutor where Self: ~Copyable {
     }
 
     func forEachRow(_ sql: borrowing SQL, _ body: (SQLiteRow) throws -> Void) throws {
-        try withPreparedStatement(SQL(sql.statement)) { statement in
-            try sql.bind(to: statement)
-            var result = try statement.step()
-            var metadata: SQLiteRowMetadata?
-            while result == .row {
-                let rowMetadata: SQLiteRowMetadata
-                if let metadata {
-                    rowMetadata = metadata
-                } else {
-                    rowMetadata = SQLiteRowMetadata(statement: statement)
-                    metadata = rowMetadata
-                }
-                try body(try SQLiteRow(statement: statement, metadata: rowMetadata))
-                result = try statement.step()
-            }
+        try forEachResult(sql) { statement, metadata in
+            try body(try SQLiteRow(statement: statement, metadata: metadata))
         }
     }
 
     func forEachBorrowedRow(_ sql: borrowing SQL, _ body: (_ row: borrowing SQLiteBorrowedRow) throws -> Void) throws {
-        try withPreparedStatement(SQL(sql.statement)) { statement in
-            try sql.bind(to: statement)
-            var result = try statement.step()
-            var metadata: SQLiteRowMetadata?
-            while result == .row {
-                let rowMetadata: SQLiteRowMetadata
-                if let metadata {
-                    rowMetadata = metadata
-                } else {
-                    rowMetadata = SQLiteRowMetadata(statement: statement)
-                    metadata = rowMetadata
-                }
-                try statement.withBorrowedRow(metadata: rowMetadata, body)
-                result = try statement.step()
-            }
+        try forEachResult(sql) { statement, metadata in
+            try statement.withBorrowedRow(metadata: metadata, body)
         }
     }
 
@@ -75,32 +49,47 @@ public extension SQLiteExecutor where Self: ~Copyable {
     }
 
     func fetchOneBorrowed<T>(_ sql: borrowing SQL, map: (_ row: borrowing SQLiteBorrowedRow) throws -> T) throws -> T? {
-        try withPreparedStatement(SQL(sql.statement)) { statement in
-            try sql.bind(to: statement)
-            guard try statement.step() == .row else {
-                return nil
-            }
-            return try statement.withBorrowedRow(metadata: SQLiteRowMetadata(statement: statement), map)
+        try withFirstRow(sql) { statement in
+            try statement.withBorrowedRow(metadata: SQLiteRowMetadata(statement: statement), map)
         }
     }
 
     func fetchOne(_ sql: borrowing SQL) throws -> SQLiteRow? {
-        try withPreparedStatement(SQL(sql.statement)) { statement in
-            try sql.bind(to: statement)
-            guard try statement.step() == .row else {
-                return nil
-            }
-            return try SQLiteRow(statement: statement, metadata: SQLiteRowMetadata(statement: statement))
+        try withFirstRow(sql) { statement in
+            try SQLiteRow(statement: statement, metadata: SQLiteRowMetadata(statement: statement))
         }
     }
 
     func scalar(_ sql: borrowing SQL) throws -> SQLiteValue? {
+        try withFirstRow(sql) { statement in
+            try statement.columnValue(position: 0)
+        }
+    }
+}
+
+private extension SQLiteExecutor where Self: ~Copyable {
+    func withFirstRow<T>(
+        _ sql: borrowing SQL,
+        _ body: (borrowing SQLiteStmt) throws -> T
+    ) throws -> T? {
         try withPreparedStatement(SQL(sql.statement)) { statement in
             try sql.bind(to: statement)
-            guard try statement.step() == .row else {
-                return nil
-            }
-            return try statement.columnValue(position: 0)
+            guard try statement.step() == .row else { return nil }
+            return try body(statement)
+        }
+    }
+
+    func forEachResult(
+        _ sql: borrowing SQL,
+        _ body: (borrowing SQLiteStmt, SQLiteRowMetadata) throws -> Void
+    ) throws {
+        try withPreparedStatement(SQL(sql.statement)) { statement in
+            try sql.bind(to: statement)
+            guard try statement.step() == .row else { return }
+            let metadata = SQLiteRowMetadata(statement: statement)
+            repeat {
+                try body(statement, metadata)
+            } while try statement.step() == .row
         }
     }
 }

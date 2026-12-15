@@ -90,10 +90,10 @@ class PageReaderDisplayCell: UIViewController {
     
 }
 
-// Both reader modes display exactly the page selected by the Core Text paginator.
+// Both reader modes display exactly the page selected by the paginator.
 extension PoLabel {
     static func readerBody() -> PoLabel {
-        let label = PoLabel().lineLimit(nil).verticalAlignment(.top).truncation(.clip)
+        let label = PoLabel(engine: Appearance.readerEngine).lineLimit(nil).verticalAlignment(.top).truncation(.clip)
         label.clearsBeforeDisplay = true
         return label
     }

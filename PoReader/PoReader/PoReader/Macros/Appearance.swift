@@ -1,4 +1,5 @@
 import UIKit
+import PoText
 
 @MainActor
 enum Appearance {
@@ -11,6 +12,8 @@ enum Appearance {
     
     
     // MARK: - 阅读页
+
+    nonisolated static let readerEngine: PoText.LayoutEngine = .coreText
     
     /// 背景
     static let readerBackgroundColor: UIColor = .dynamicColor(light: UIColor(patternImage: UIImage(named: "reader_bg")!),

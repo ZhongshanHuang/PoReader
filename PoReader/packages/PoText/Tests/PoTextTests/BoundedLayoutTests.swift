@@ -112,14 +112,15 @@ import UIKit
         }
     }
 
-    @Test func pagingSwitchesToFullInputWithoutLosingOffsets() {
+    @Test(arguments: [PoText.LayoutEngine.coreText, .textKit1])
+    func pagingSwitchesToFullInputWithoutLosingOffsets(_ engine: PoText.LayoutEngine) {
         var text = PoText()
         for i in 0..<512 {
             text.append(PoText("Aa ").foregroundColor(i.isMultiple(of: 2) ? .red : .blue))
         }
         func pages(_ value: PoText) -> [Range<Int>] {
             var result = [Range<Int>]()
-            value.enumeratePages(in: CGSize(width: 130, height: 120), environment: environment) {
+            value.enumeratePages(in: CGSize(width: 130, height: 120), engine: engine, environment: environment) {
                 result.append($0.utf16Range)
                 return true
             }
@@ -127,6 +128,7 @@ import UIKit
         }
         let expected = pages(PoText(text.string))
         #expect(expected.count > 5)
+        #expect(expected.last?.upperBound == text.utf16Count)
         #expect(pages(text) == expected)
     }
 }

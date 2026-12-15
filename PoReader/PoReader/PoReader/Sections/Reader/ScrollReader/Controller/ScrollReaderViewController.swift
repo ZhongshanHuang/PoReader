@@ -13,6 +13,7 @@ class ScrollReaderViewController: BaseViewController {
     
     // MARK: - Properties
     var book: (any BookResource)?
+    var database = Database.shared
     var onDeinit: (() -> Void)?
 
     private let dataSource = ReaderDataSource()
@@ -22,8 +23,8 @@ class ScrollReaderViewController: BaseViewController {
     private var nextLoadState: LoadState = .idle
     private var previousLoadState: LoadState = .idle
     private var isDragUp: Bool = true
-    private var isFirstDidAppear: Bool = true
     private var loadTask: Task<Void, Never>?
+    private var restoredOffsetY: CGFloat?
     
     private let flowLayout: UICollectionViewFlowLayout = {
         let flowLayout = UICollectionViewFlowLayout()
@@ -63,20 +64,6 @@ class ScrollReaderViewController: BaseViewController {
         registerForNotification()
     }
     
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        if !isFirstDidAppear { return }
-        
-        isFirstDidAppear = false
-        if let book = self.book,
-           let pageLocation = try? Database.shared.pageLocation(forBook: book.name),
-           let location = dataSource.resolvedPageLocation(chapterIndex: pageLocation.chapterIndex, subrangeIndex: pageLocation.subrangeIndex),
-           let firstChapter = dataList.first,
-           firstChapter.idx == location.chapterIndex {
-            collectionView.setContentOffset(CGPoint(x: 0, y: scrollOffset(in: firstChapter, before: location.subrangeIndex)), animated: true)
-        }
-    }
-    
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         savePageLocation()
@@ -111,8 +98,9 @@ class ScrollReaderViewController: BaseViewController {
             await self.dataSource.loadChapters()
             guard !Task.isCancelled else { return }
             if let book = self.book {
-                let pageLocation = try? Database.shared.pageLocation(forBook: book.name)
-                self.showPageItem(chapterIndex: pageLocation?.chapterIndex ?? 0, subrangeIndex: pageLocation?.subrangeIndex ?? 0)
+                let saved = (try? database.pageLocation(forBook: book.name)) ?? PageLocation()
+                guard let page = dataSource.restoredPageLocation(saved) else { return }
+                self.showPageItem(chapterIndex: page.chapterIndex, subrangeIndex: page.subrangeIndex)
             }
         }
     }
@@ -132,11 +120,24 @@ class ScrollReaderViewController: BaseViewController {
         if location.subrangeIndex >= chapter.subranges.count - 2, chapter.idx + 1 < dataSource.chapters.count {
             dataList.append(dataSource.chapters[chapter.idx + 1])
         }
+        nextLoadState = .idle
+        previousLoadState = .idle
         collectionView.reloadData()
-        collectionView.setContentOffset(CGPoint(x: 0, y: scrollOffset(in: chapter, before: location.subrangeIndex)), animated: false)
+        view.layoutIfNeeded()
+        collectionView.layoutIfNeeded()
+        var y = scrollOffset(in: chapter, before: location.subrangeIndex)
+        if let offset = dataSource.readingLocation,
+           let item = dataSource.pageItem(atChapter: location.chapterIndex, subrangeIndex: location.subrangeIndex),
+           item.utf16Range.contains(offset), offset > item.utf16Range.lowerBound {
+            y += ScrollReaderDisplayCell.lineOffset(in: item, at: offset)
+        }
+        let maxY = max(0, collectionView.contentSize.height - collectionView.bounds.height)
+        collectionView.setContentOffset(CGPoint(x: 0, y: min(y, maxY)), animated: false)
+        // Near the end of the book the last line cannot scroll all the way to the top.
+        restoredOffsetY = collectionView.bounds.minY
     }
     
-    // 观察应用事件，保存当前文章页码
+    // 观察应用事件，保存当前阅读位置
     private var observers: [any NSObjectProtocol] = []
     private func registerForNotification() {
         observers = [UIApplication.willResignActiveNotification, UIApplication.willTerminateNotification].map { name in
@@ -148,13 +149,32 @@ class ScrollReaderViewController: BaseViewController {
         }
     }
     
+    // visibleCells has no guaranteed order. Use the reading area's first visible line.
+    private var readingCell: ScrollReaderDisplayCell? {
+        let top = collectionView.bounds.minY + flowLayout.sectionInset.top
+        return collectionView.visibleCells.compactMap { $0 as? ScrollReaderDisplayCell }
+            .filter { $0.frame.maxY > top }
+            .min { $0.frame.minY < $1.frame.minY }
+    }
+
+    private var readingRange: Range<Int>? {
+        if let restoredOffsetY, abs(collectionView.bounds.minY - restoredOffsetY) < 0.5,
+           let offset = dataSource.readingLocation {
+            return offset..<(offset + 1)
+        }
+        guard let cell = readingCell else { return nil }
+        return cell.readingRange(at: collectionView.bounds.minY + flowLayout.sectionInset.top - cell.frame.minY)
+    }
+
     // MARK: - Selector
     @objc
     private func savePageLocation() {
-        guard let currentPage = (collectionView.visibleCells.last as? ScrollReaderDisplayCell)?.pageItem,
-            let book = book else { return }
-        let pageLocal = PageLocation(chapterIndex: currentPage.chapterIndex, subrangeIndex: currentPage.subrangeIndex, progress: Double(currentPage.progress))
-        try? Database.shared.updatePageLocation(pageLocal, forBook: book.name)
+        guard let range = readingRange, let book else { return }
+        do {
+            try dataSource.saveReadingPosition(in: range, forBook: book.name, database: database)
+        } catch {
+            print("保存阅读进度失败", error)
+        }
     }
     
     @objc
@@ -165,7 +185,7 @@ class ScrollReaderViewController: BaseViewController {
         if hidden { // 当前隐藏状态
             bottomBar.isHidden = false
             
-            if let currentPage = (collectionView.visibleCells.first as? ScrollReaderDisplayCell)?.pageItem {
+            if let currentPage = readingCell?.pageItem {
                 bottomBar.progress = currentPage.progress
             }
 
@@ -239,6 +259,10 @@ extension ScrollReaderViewController: UICollectionViewDelegateFlowLayout {
         showOrHideBar()
     }
     
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        restoredOffsetY = nil
+    }
+
     func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
         isDragUp = velocity.y >= 0
     }
@@ -304,7 +328,7 @@ extension ScrollReaderViewController: ReaderBottomBarDelegate {
             if let chapter = dataSource.chapters.last {
                 let totalLength = chapter.range.upperBound - 1
                 let location = currentProgress * Float(totalLength)
-                if let (chapterIndex, subrangeIndex) = dataSource.searchPageLocation(location: Int(location)) {
+                if let (chapterIndex, subrangeIndex) = dataSource.selectPage(at: Int(location)) {
                     showPageItem(chapterIndex: chapterIndex, subrangeIndex: subrangeIndex)
                 }
             }
@@ -320,14 +344,12 @@ extension ScrollReaderViewController: ReaderBottomBarDelegate {
                 if currentSize > 28 { return }
                 currentSize += 1
             }
+            guard let range = readingRange else { return }
+            let offset = dataSource.readingPosition(in: range)
             Appearance.fontSize = currentSize
-            guard let currentPage = (collectionView.visibleCells.last as? ScrollReaderDisplayCell)?.pageItem,
-                let sublocation = dataSource.chapterSublocation(atChapter: currentPage.chapterIndex, subrangeIndex: currentPage.subrangeIndex) else { return }
-
             dataSource.updateChapterSubrange()
-            guard let subrangeIndex = dataSource.chapterSubrangeIndex(atChapter: currentPage.chapterIndex, sublocation: sublocation) else { return }
-
-            showPageItem(chapterIndex: currentPage.chapterIndex, subrangeIndex: subrangeIndex)
+            guard let page = dataSource.selectPage(at: offset) else { return }
+            showPageItem(chapterIndex: page.chapterIndex, subrangeIndex: page.subrangeIndex)
         }
     }
         
@@ -335,7 +357,7 @@ extension ScrollReaderViewController: ReaderBottomBarDelegate {
         if let chapter = dataSource.chapters.last {
             let totalLength = chapter.range.upperBound - 1
             let location = value * Float(totalLength)
-            if let (chapterIndex, subrangeIndex) = dataSource.searchPageLocation(location: Int(location)) {
+            if let (chapterIndex, subrangeIndex) = dataSource.selectPage(at: Int(location)) {
                 showPageItem(chapterIndex: chapterIndex, subrangeIndex: subrangeIndex)
             }
         }

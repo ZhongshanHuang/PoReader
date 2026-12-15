@@ -49,7 +49,8 @@ struct ArchitectureTests {
         #expect(PoText(text.nsAttributedString).runs == text.runs)
     }
 
-    @Test func oversizedAttachment() {
+    @Test(arguments: [PoText.LayoutEngine.coreText, .textKit1])
+    func oversizedAttachment(_ engine: PoText.LayoutEngine) {
         let pageSize = CGSize(width: 80, height: 180)
         let text = PoText {
             "abc\n"
@@ -57,7 +58,7 @@ struct ArchitectureTests {
             "xyz"
         }
         var pages = [PoText.Page]()
-        text.enumeratePages(in: pageSize, environment: environment) { page in
+        text.enumeratePages(in: pageSize, engine: engine, environment: environment) { page in
             pages.append(page)
             return true
         }
@@ -65,7 +66,7 @@ struct ArchitectureTests {
         #expect(pages.map(\.isOversized) == [false, true, false])
         #expect(pages.first(where: \.isOversized)?.size.width == 120)
         var callbacks = 0
-        let completed = text.enumeratePages(in: pageSize) { page in
+        let completed = text.enumeratePages(in: pageSize, engine: engine) { page in
             callbacks += 1
             return !page.isOversized
         }
@@ -88,7 +89,8 @@ struct ArchitectureTests {
         #expect(dashed != words)
     }
 
-    @Test func replayReaderPages() throws {
+    @Test(arguments: [PoText.LayoutEngine.coreText, .textKit1])
+    func replayReaderPages(_ engine: PoText.LayoutEngine) throws {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 7
         paragraph.paragraphSpacing = 10
@@ -110,7 +112,7 @@ struct ArchitectureTests {
                 let size = CGSize(width: width, height: 345)
                 let box = PoText.Container(width: width, height: size.height, truncation: .clip)
                 var cursor = 0
-                text.enumeratePages(in: size, environment: environment) { page in
+                text.enumeratePages(in: size, engine: engine, environment: environment) { page in
                     #expect(cursor == page.utf16Range.lowerBound)
                     #expect(!page.utf16Range.isEmpty)
                     let content = (text.string as NSString).substring(with: NSRange(page.utf16Range))

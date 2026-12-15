@@ -4,27 +4,34 @@ import PoSQLite
 /// Immutable facade over PoSQLite's internally synchronized connection pool.
 final class Database: Sendable {
     
-    static let shared = Database()
-    
-    /// 数据库
-    private let database: SQLiteDatabase = {
-        let path = (Constants.databaseDirectory as NSString).appendingPathComponent("reader.db")
-        let dababase = SQLiteDatabase(path: path)
+    static let shared = Database(database: SQLiteDatabase(
+        path: (Constants.databaseDirectory as NSString).appendingPathComponent("reader.db")
+    ))
+
+    private let database: SQLiteDatabase
+
+    init(database: SQLiteDatabase) {
+        self.database = database
         do {
-            try dababase.executeRawScript(BookModel.scheme)
-            try dababase.executeRawScript(AudioModel.scheme)
+            try database.executeRawScript(BookModel.scheme)
+            try database.executeRawScript(AudioModel.scheme)
+            // NULL denotes a legacy bookmark. Zero is a valid position in the book.
+            try database.migrate([SQLiteMigration(version: 1) { transaction in
+                try transaction.execute("ALTER TABLE \(identifier: BookModel.tableName) ADD COLUMN location INTEGER")
+            }])
         } catch {
-            print("创建表格失败")
+            print("数据库初始化失败", error)
         }
-        return dababase
-    }()
+    }
 }
 
 // MARK: - Book
 struct PageLocation: Equatable, Sendable {
+    // Only used to recover older books without a UTF-16 location.
     var chapterIndex: Int = 0
     var subrangeIndex: Int = 0
     var progress: Double = 0
+    var location: Int? = nil
 }
 
 extension Database {
@@ -66,22 +73,23 @@ extension Database {
         try database.execute("UPDATE \(identifier: BookModel.tableName) SET last_access=\(accessDate) WHERE name=\(name);")
     }
     
-    /// 获取页码
+    /// 获取原文位置及旧版进度
     func pageLocation(forBook name: String) throws -> PageLocation {
-        var location = PageLocation()
-        try database.forEachRow("SELECT chapter_index, subrange_index, progress FROM \(identifier: BookModel.tableName) WHERE name=\(name);") { row in
-            location.chapterIndex = try row.require(0, as: Int.self)
-            location.subrangeIndex = try row.require(1, as: Int.self)
-            location.progress = try row.require(2, as: Double.self)
+        var saved = PageLocation()
+        try database.forEachRow("SELECT chapter_index, subrange_index, progress, location FROM \(identifier: BookModel.tableName) WHERE name=\(name);") { row in
+            saved.chapterIndex = try row.require(0, as: Int.self)
+            saved.subrangeIndex = try row.require(1, as: Int.self)
+            saved.progress = try row.require(2, as: Double.self)
+            saved.location = try row.get(3, as: Int.self)
         }
-        return location
+        return saved
     }
     
-    /// 保存页码
-    func updatePageLocation(_ pageLocation: PageLocation, forBook name: String) throws {
+    /// 保存全文 UTF-16 偏移，百分比仅用于书架展示
+    func updatePageLocation(_ location: Int, progress: Double, forBook name: String) throws {
         try database.execute("""
         UPDATE \(identifier: BookModel.tableName)
-        SET chapter_index=\(pageLocation.chapterIndex), subrange_index=\(pageLocation.subrangeIndex), progress=\(pageLocation.progress)
+        SET location=\(location), progress=\(progress)
         WHERE name=\(name);
         """)
     }

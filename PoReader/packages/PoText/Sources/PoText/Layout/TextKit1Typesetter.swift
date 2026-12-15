@@ -80,7 +80,8 @@ private final class TextKitPage {
 
     init(_ source: NSAttributedString, start: Int, width: CGFloat, lineLimit: Int? = nil) {
         self.start = start
-        container = NSTextContainer(size: CGSize(width: width, height: 1_000_000))
+        // A single native container can span many reader pages.
+        container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         // Keep one line of context so native last-line behavior stays outside
         // the range handled by PoText's custom truncation.

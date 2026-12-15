@@ -86,16 +86,18 @@ geometry.
 
 ## Pagination
 
-`PoText.enumeratePages(in:environment:_:)` uses Core Text. Dense documents
-can start with a short prefix for early stopping and switch once to the full
-typesetter as enumeration advances. LineCursor shares break selection,
+`PoText.enumeratePages(in:engine:environment:_:)` defaults to `.coreText`
+and also accepts `.textKit1`. Each engine uses its layout prefix policy for
+early stopping and can switch once to the full input as enumeration advances.
+TextKit 1 reuses one native text container across page boundaries at a fixed
+width. LineCursor shares break selection,
 paragraph state and spacing with LayoutBuilder. Pagination carries the first
 overflowing line onto the next page and resets spacing at page starts.
 The callback receives the UTF-16 source range and pixel-rounded occupied size.
 It can stop enumeration by returning false. No glyph batches, hit maps, or
 per-page images are retained. Only rectangular pages are supported.
 
-Keep the original text and use the same style and environment for display.
+Keep the original text and use the same engine, style and environment for display.
 A line exceeding the page width or height is emitted alone with
 `isOversized == true`. This guarantees progress without consuming text after
 an oversized attachment. The caller must enlarge the viewport or scale the

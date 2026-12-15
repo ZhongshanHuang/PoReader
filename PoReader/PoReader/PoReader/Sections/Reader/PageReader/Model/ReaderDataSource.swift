@@ -13,6 +13,8 @@ final class ReaderDataSource {
     var sourcePath: URL?
     
     private var text: NSString?
+    // Keep the original character when reflow puts it in the middle of a page.
+    private(set) var readingLocation: Int?
     private(set) var chapters: [ChapterModel] = []
     
     func parseChapter() {
@@ -72,12 +74,13 @@ extension ReaderDataSource {
         if subrangeIndex < 0 || subrangeIndex >= chapter.subranges.count {
             return nil
         }
-        let pageItem = PageItem(chapterIndex: chapterIndex,
-                                subrangeIndex: subrangeIndex,
-                                content: chapter.content.substring(with: chapter.subranges[subrangeIndex]),
-                                progress: progress(atChapter: chapterIndex, subrangeIndex: subrangeIndex),
-                                header: chapter.title ?? name)
-        return pageItem
+        let range = chapter.subranges[subrangeIndex]
+        let start = chapter.range.location + range.location
+        return PageItem(chapterIndex: chapterIndex, subrangeIndex: subrangeIndex,
+                        utf16Range: start..<(start + range.length),
+                        content: chapter.content.substring(with: range),
+                        progress: progress(atChapter: chapterIndex, subrangeIndex: subrangeIndex),
+                        header: chapter.title ?? name)
     }
     
     
@@ -114,14 +117,7 @@ extension ReaderDataSource {
     /// - Returns: pageItem
     func pageItem(at location: Int) -> PageItem? {
         guard let (chapterIndex, subrangeIndex) = searchPageLocation(location: location) else { return nil }
-        let chapter = chapters[chapterIndex]
-        
-        let pageItem = PageItem(chapterIndex: chapterIndex,
-                                subrangeIndex: subrangeIndex,
-                                content: chapter.content.substring(with: chapter.subranges[subrangeIndex]),
-                                progress: progress(atChapter: chapterIndex, subrangeIndex: subrangeIndex),
-                                header: chapter.title ?? name)
-        return pageItem
+        return pageItem(atChapter: chapterIndex, subrangeIndex: subrangeIndex)
     }
     
     
@@ -176,7 +172,44 @@ extension ReaderDataSource {
         return chapter.subranges[subrangeIndex].location
     }
 
-    /// 将数据库里保存的阅读位置映射到当前解析结果中可展示的位置。
+    /// Restore exact positions first. Older releases stored Float(pageStart) / Float(length).
+    func restoredPageLocation(_ saved: PageLocation) -> (chapterIndex: Int, subrangeIndex: Int)? {
+        guard let length = text?.length, length > 0 else { return nil }
+        if let location = saved.location {
+            return selectPage(at: location)
+        }
+        if saved.progress.isFinite, saved.progress > 0, saved.progress <= 1 {
+            return selectPage(at: Int((saved.progress * Double(length)).rounded()))
+        }
+        guard let page = resolvedPageLocation(chapterIndex: saved.chapterIndex, subrangeIndex: saved.subrangeIndex)
+        else { return nil }
+        readingLocation = location(atChapter: page.chapterIndex, subrangeIndex: page.subrangeIndex)
+        return page
+    }
+
+    func selectPage(at location: Int) -> (chapterIndex: Int, subrangeIndex: Int)? {
+        guard let length = text?.length, length > 0 else { return nil }
+        let offset = min(max(0, location), length - 1)
+        guard let page = searchPageLocation(location: offset) else { return nil }
+        readingLocation = offset
+        return page
+    }
+
+    /// A reopened page may start earlier than the saved character. Preserve it until the reader moves.
+    func readingPosition(in range: Range<Int>) -> Int {
+        if let readingLocation, range.contains(readingLocation) { return readingLocation }
+        return range.lowerBound
+    }
+
+    func saveReadingPosition(in range: Range<Int>, forBook name: String, database: Database) throws {
+        guard let length = text?.length, !range.isEmpty, range.lowerBound >= 0, range.upperBound <= length else { return }
+        let location = readingPosition(in: range)
+        let progress = range.upperBound == length ? 1 : Double(location) / Double(length)
+        try database.updatePageLocation(location, progress: progress, forBook: name)
+        readingLocation = location
+    }
+
+    /// 将旧版章节页码限制在当前分页范围内。
     func resolvedPageLocation(chapterIndex: Int, subrangeIndex: Int) -> (chapterIndex: Int, subrangeIndex: Int)? {
         guard !chapters.isEmpty else { return nil }
         guard chapterIndex >= 0, chapterIndex < chapters.count else {
@@ -223,23 +256,8 @@ extension ReaderDataSource {
         
         if chapterIndex == -1 { return nil }
         
-        let chapter = chapters[chapterIndex]
-        
-        let newLocation = location - chapter.range.location
-        var start = 0
-        var end = chapter.subranges.count - 1
-        
-        while start <= end {
-            let mid = start + (end - start) / 2
-            let subrange = chapter.subranges[mid]
-            if newLocation < subrange.location {
-                end = mid - 1
-            } else if newLocation >= subrange.upperBound {
-                start = mid + 1
-            } else {
-                return (chapterIndex, mid)
-            }
-        }
-        return nil
+        let offset = location - chapters[chapterIndex].range.location
+        guard let page = chapterSubrangeIndex(atChapter: chapterIndex, sublocation: offset) else { return nil }
+        return (chapterIndex, page)
     }
 }

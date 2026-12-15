@@ -8,6 +8,7 @@
 import XCTest
 import UIKit
 import PoText
+import PoSQLite
 @testable import PoReader
 
 @MainActor
@@ -587,7 +588,7 @@ extension PoReaderTests {
     }
 
     private func verifyPages(_ pages: [NSString.PageLayout], text: NSString, size: CGSize,
-                             attributes: [NSAttributedString.Key: Any]) {
+                             attributes: [NSAttributedString.Key: Any], engine: PoText.LayoutEngine = .coreText) {
         var cursor = 0
         for page in pages {
             XCTAssertEqual(page.range.location, cursor)
@@ -596,7 +597,7 @@ extension PoReaderTests {
             guard cursor <= text.length else { return XCTFail("Page beyond source") }
             let part = text.substring(with: page.range)
             let value = PoText(NSAttributedString(string: part, attributes: attributes))
-            let layout = TextLayoutEngine.coreText.layout(value,
+            let layout = engine.layout(value,
                 in: .init(width: size.width, height: min(page.usedSize.height, size.height), truncation: .clip))
             XCTAssertTrue(layout.displayedString.utf16.elementsEqual(part.utf16), "Content clipped at \(page.range)")
             XCTAssertFalse(layout.isTruncated)
@@ -644,6 +645,133 @@ extension PoReaderTests {
         XCTAssertEqual(source.restoredPageLocation(finished)?.subrangeIndex, last.subranges.count - 1)
     }
 
+    func testLocationMigrationAndExactRoundTrip() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let sql = SQLiteDatabase(path: url.path)
+        defer { try? sql.close() }
+        try sql.executeRawScript(BookModel.scheme)
+        try sql.execute("INSERT INTO book_list (name, chapter_index, subrange_index, progress) VALUES ('old', 2, 3, 0.5)")
+        let db = Database(database: sql)
+        let legacy = try db.pageLocation(forBook: "old")
+        XCTAssertNil(legacy.location)
+        XCTAssertEqual(legacy.chapterIndex, 2)
+        XCTAssertEqual(legacy.subrangeIndex, 3)
+        XCTAssertEqual(legacy.progress, 0.5)
+        try db.updatePageLocation(16_777_217, progress: 0.75, forBook: "old")
+        let reopened = Database(database: sql)
+        let stored = try reopened.pageLocation(forBook: "old")
+        XCTAssertEqual(stored.location, 16_777_217)
+        XCTAssertEqual(stored.progress, 0.75)
+        try reopened.updatePageLocation(0, progress: 0, forBook: "old")
+        XCTAssertEqual(try reopened.pageLocation(forBook: "old").location, 0)
+    }
+
+    func testTextKitLocationRestoresInReaderWithoutDrift() throws {
+        let unit = "山河万里，行舟过桥。👩🏽‍💻 海上生明月，天涯共此时。\r\n"
+        let book = "第一章 江南\n" + String(repeating: unit, count: 100)
+            + "第二章 北上\n" + String(repeating: unit, count: 180)
+        let source = try makeDataSource(text: book, encoding: .utf8)
+        let chapter = try XCTUnwrap(source.chapters.last)
+        XCTAssertGreaterThan(chapter.range.location, 0)
+        var pages = [NSRange]()
+        chapter.content.enumeratePageLayouts(attributes: readerAttributes(fontSize: 23),
+                                             constraintSize: CGSize(width: 250, height: 360),
+                                             engine: .textKit1) {
+            pages.append($0.range)
+            return true
+        }
+        let range = try XCTUnwrap(pages.dropFirst(3).first)
+        let offset = chapter.range.location + range.location
+        let saved = PageLocation(chapterIndex: 0, subrangeIndex: 0, progress: 1, location: offset)
+        let page = try XCTUnwrap(source.restoredPageLocation(saved))
+        let item = try XCTUnwrap(source.pageItem(atChapter: page.chapterIndex, subrangeIndex: page.subrangeIndex))
+        XCTAssertTrue(item.utf16Range.contains(offset))
+        XCTAssertEqual(item.chapterIndex, chapter.idx)
+        XCTAssertEqual(source.readingPosition(in: item.utf16Range), offset)
+
+        let sql = SQLiteDatabase(path: ":memory:")
+        let database = Database(database: sql)
+        try database.addBook("sample")
+        try source.saveReadingPosition(in: item.utf16Range, forBook: "sample", database: database)
+        XCTAssertEqual(try database.pageLocation(forBook: "sample").location, offset)
+        let next = try XCTUnwrap(source.pageItem(at: item.utf16Range.upperBound))
+        try source.saveReadingPosition(in: next.utf16Range, forBook: "sample", database: database)
+        XCTAssertEqual(try database.pageLocation(forBook: "sample").location, next.utf16Range.lowerBound)
+        XCTAssertEqual(source.restoredPageLocation(PageLocation(progress: 1, location: 0))?.chapterIndex, 0)
+        XCTAssertEqual(source.restoredPageLocation(PageLocation(location: Int.max))?.subrangeIndex, chapter.subranges.count - 1)
+        XCTAssertEqual(source.restoredPageLocation(PageLocation(subrangeIndex: 1, progress: .nan))?.subrangeIndex, 1)
+    }
+
+    func testScrollReaderRestoresVisibleLineAfterReflow() throws {
+        let content = String(repeating: "清风徐来，水波不兴。👩🏽‍💻江上之清风，山间之明月。\n", count: 200)
+        let source = try makeDataSource(text: content, encoding: .utf8)
+        let original = try XCTUnwrap(source.pageItem(atChapter: 0, subrangeIndex: 2))
+        let offset = original.utf16Range.lowerBound + 40
+        let saved = PageLocation(location: offset)
+        let oldSize = Appearance.fontSize
+        defer { Appearance.fontSize = oldSize }
+        Appearance.fontSize = oldSize > 20 ? 16 : 24
+        source.updateChapterSubrange()
+        let page = try XCTUnwrap(source.restoredPageLocation(saved))
+        let item = try XCTUnwrap(source.pageItem(atChapter: page.chapterIndex, subrangeIndex: page.subrangeIndex))
+        let y = ScrollReaderDisplayCell.lineOffset(in: item, at: offset)
+        let cell = ScrollReaderDisplayCell(frame: CGRect(x: 0, y: 0, width: Appearance.minScreenWidth,
+                                                       height: Appearance.displayRect.height))
+        let label = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? PoLabel }.first)
+        label.displaysAsynchronously = false
+        cell.pageItem = item
+        cell.layoutIfNeeded()
+        label.layoutIfNeeded()
+        let visible = try XCTUnwrap(cell.readingRange(at: y))
+        XCTAssertLessThan(visible.count, item.utf16Range.count)
+        XCTAssertTrue(visible.contains(offset))
+        XCTAssertEqual(source.readingPosition(in: visible), offset)
+        let other = try XCTUnwrap(cell.readingRange(at: y == 0 ? 100 : 0))
+        XCTAssertFalse(other.contains(offset))
+        XCTAssertEqual(source.readingPosition(in: other), other.lowerBound)
+    }
+
+    func testBothReaderModesKeepLocationAtEndOfBook() async throws {
+        let content = String(repeating: "江流天地外，山色有无中。👩🏽‍💻\n", count: 180) + "一叶扁舟驶向远处。"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try content.write(to: url, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let database = Database(database: SQLiteDatabase(path: ":memory:"))
+        let book = BookModel(name: "demo.txt", lastAccessDate: 0, progress: 0, localPath: url)
+        try database.addBook(book.name)
+        let target = content.utf16.count - 1
+        try database.updatePageLocation(target, progress: 1, forBook: book.name)
+
+        let scroll = ScrollReaderViewController()
+        scroll.database = database
+        scroll.book = book
+        scroll.beginAppearanceTransition(true, animated: false)
+        scroll.endAppearanceTransition()
+        let list = try XCTUnwrap(scroll.view.subviews.compactMap { $0 as? UICollectionView }.first)
+        for _ in 0..<100 where list.contentOffset.y == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertGreaterThan(list.contentOffset.y, 0)
+        XCTAssertEqual(list.contentOffset.y, list.contentSize.height - list.bounds.height, accuracy: 1)
+        try database.updatePageLocation(0, progress: 0, forBook: book.name)
+        scroll.beginAppearanceTransition(false, animated: false)
+        scroll.endAppearanceTransition()
+        XCTAssertEqual(try database.pageLocation(forBook: book.name).location, target)
+
+        let paged = PageReaderViewController()
+        paged.database = database
+        paged.book = book
+        paged.beginAppearanceTransition(true, animated: false)
+        paged.endAppearanceTransition()
+        let pages = try XCTUnwrap(paged.children.first as? UIPageViewController)
+        for _ in 0..<100 where pages.viewControllers?.first == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let visible = try XCTUnwrap(pages.viewControllers?.first as? PageReaderDisplayCell)
+        XCTAssertTrue(visible.pageItem.utf16Range.contains(target))
+        try database.updatePageLocation(0, progress: 0, forBook: book.name)
+        paged.beginAppearanceTransition(false, animated: false)
+        paged.endAppearanceTransition()
+        XCTAssertEqual(try database.pageLocation(forBook: book.name).location, target)
+    }
+
     func testReaderPageLabels() throws {
         let text = String(repeating: "风从江上来。Chapter 1 👨‍👩‍👧‍👦\n", count: 80)
         let model = ChapterModel(idx: 0, content: text as NSString, range: NSRange(location: 0, length: text.utf16.count))
@@ -662,6 +790,87 @@ extension PoReaderTests {
     }
 
     #if POREADER_PROFILE_PAGINATION
+    /// Both engines use the current reader adapter. The legacy benchmark below is separate.
+    func testReaderPaginationEngines() throws {
+        let attributes = readerAttributes()
+        let standard = CGSize(width: 350, height: 700)
+        let sentence = "他推开城门，看见长街尽头的灯火。风从江面吹来，带着远处的潮声，旧日的故事又一次浮现在眼前。"
+        let paragraph = String(repeating: sentence, count: 3) + "\n"
+        let single = paragraph.replacingOccurrences(of: "\n", with: "，")
+        let mixed = sentence + " Swift 6.4 · Chapter 12 👩🏽‍💻 e\u{301} — Hello, 世界！\r\n"
+        let lengths = [5_000, 10_000, 18_000, 20_000, 40_000, 80_000, 160_000]
+        let fixtures: [(String, String, CGSize, [Int])] = [
+            ("reader", paragraph, Appearance.displayRect.size, [18_000]),
+            ("mixed", mixed, standard, [18_000]),
+            ("paragraphs", paragraph, standard, lengths),
+            ("single", single, standard, lengths)
+        ]
+        let engines: [PoText.LayoutEngine] = [.coreText, .textKit1]
+        let repetitions = 10
+        var results = [[String: Any]]()
+        for (fixture, unit, size, lengths) in fixtures {
+            for length in lengths {
+                let repeated = String(repeating: unit, count: length / unit.utf16.count + 1)
+                let text = (repeated as NSString).substring(to: length) as NSString
+                func run(_ index: Int, firstOnly: Bool) -> (Bool, [NSString.PageLayout]) {
+                    autoreleasepool {
+                        var pages = [NSString.PageLayout]()
+                        let finished = text.enumeratePageLayouts(attributes: attributes, constraintSize: size,
+                                                                 engine: engines[index]) { page in
+                            pages.append(page)
+                            return !firstOnly
+                        }
+                        return (finished, pages)
+                    }
+                }
+                // Check every page with its own engine outside the timing interval.
+                var ranges = [[NSRange]]()
+                for index in engines.indices {
+                    let (finished, pages) = run(index, firstOnly: false)
+                    XCTAssertTrue(finished)
+                    XCTAssertFalse(pages.isEmpty)
+                    verifyPages(pages, text: text, size: size, attributes: attributes, engine: engines[index])
+                    ranges.append(pages.map(\.range))
+                    _ = run(index, firstOnly: true)
+                }
+                for firstOnly in [false, true] {
+                    var samples = [[Double](), [Double]()]
+                    for round in 0..<repetitions {
+                        for index in round.isMultiple(of: 2) ? [0, 1] : [1, 0] {
+                            let start = CACurrentMediaTime()
+                            let (finished, pages) = run(index, firstOnly: firstOnly)
+                            samples[index].append((CACurrentMediaTime() - start) * 1000)
+                            XCTAssertEqual(finished, !firstOnly)
+                            let expected = firstOnly ? Array(ranges[index].prefix(1)) : ranges[index]
+                            XCTAssertEqual(pages.map(\.range), expected)
+                        }
+                    }
+                    let core = median(samples[0]), kit = median(samples[1])
+                    let row: [String: Any] = [
+                        "fixture": fixture, "length": text.length, "width": size.width, "height": size.height,
+                        "mode": firstOnly ? "first" : "all", "coretext_pages": ranges[0].count,
+                        "textkit1_pages": ranges[1].count, "same_ranges": ranges[0] == ranges[1],
+                        "coretext_ms": samples[0], "textkit1_ms": samples[1],
+                        "coretext_median_ms": core, "textkit1_median_ms": kit, "textkit1_over_coretext": kit / core
+                    ]
+                    results.append(row)
+                    let data = try JSONSerialization.data(withJSONObject: row, options: .sortedKeys)
+                    print("READER_ENGINES " + String(decoding: data, as: UTF8.self))
+                }
+            }
+        }
+        let metadata: [String: Any] = [
+            "os": ProcessInfo.processInfo.operatingSystemVersionString,
+            "font": try XCTUnwrap(attributes[.font] as? UIFont).fontName, "font_size": 18,
+            "line_spacing": 7, "paragraph_spacing": 10, "repetitions": repetitions, "results": results
+        ]
+        let json = try JSONSerialization.data(withJSONObject: metadata, options: [.prettyPrinted, .sortedKeys])
+        let attachment = XCTAttachment(data: json, uniformTypeIdentifier: "public.json")
+        attachment.name = "reader-pagination-engines.json"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     // Compare the old production direct-lookup implementation and the actual new reader path.
     func testCoreTextPaginationPerformance() throws {
         let attributes = readerAttributes()

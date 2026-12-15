@@ -9,6 +9,7 @@ class PageReaderViewController: BaseViewController {
     
     // MARK: - Properties
     var book: (any BookResource)?
+    var database = Database.shared
     var onDeinit: (() -> Void)?
     
     private lazy var pageViewController: UIPageViewController = {
@@ -67,7 +68,7 @@ class PageReaderViewController: BaseViewController {
         }
     }
     
-    // 观察应用事件，保存当前文章页码
+    // 观察应用事件，保存当前阅读位置
     private var observers: [any NSObjectProtocol] = []
     private func registerForNotification() {
         observers = [UIApplication.willResignActiveNotification, UIApplication.willTerminateNotification].map { name in
@@ -89,8 +90,9 @@ class PageReaderViewController: BaseViewController {
             await self.dataSource.loadChapters()
             guard !Task.isCancelled else { return }
             if let book = self.book {
-                let pageLocation = try? Database.shared.pageLocation(forBook: book.name)
-                self.showPageItem(atChapter: pageLocation?.chapterIndex ?? 0, subrangeIndex: pageLocation?.subrangeIndex ?? 0)
+                let saved = (try? database.pageLocation(forBook: book.name)) ?? PageLocation()
+                guard let page = dataSource.restoredPageLocation(saved) else { return }
+                self.showPageItem(atChapter: page.chapterIndex, subrangeIndex: page.subrangeIndex)
             }
         }
     }
@@ -110,13 +112,19 @@ class PageReaderViewController: BaseViewController {
         pageViewController.setViewControllers([next, currentReverse], direction: .forward, animated: true, completion: nil)
     }
     
+    private var currentPage: PageItem? {
+        (pageViewController.viewControllers?.first as? PageReaderDisplayCell)?.pageItem
+    }
+
     // MARK: - Selector
     @objc
     private func savePageLocation() {
-        guard let currentPage = (pageViewController.viewControllers?.first as? PageReaderDisplayCell)?.pageItem,
-            let book = book else { return }
-        let pageLocal = PageLocation(chapterIndex: currentPage.chapterIndex, subrangeIndex: currentPage.subrangeIndex, progress: Double(currentPage.progress))
-        try? Database.shared.updatePageLocation(pageLocal, forBook: book.name)
+        guard let range = currentPage?.utf16Range, let book else { return }
+        do {
+            try dataSource.saveReadingPosition(in: range, forBook: book.name, database: database)
+        } catch {
+            print("保存阅读进度失败", error)
+        }
     }
     
     @objc
@@ -126,7 +134,7 @@ class PageReaderViewController: BaseViewController {
         
         if hidden { // 当前隐藏状态
             bottomBar.isHidden = false
-            if let currentPage = (pageViewController.viewControllers?.first as? PageReaderDisplayCell)?.pageItem {
+            if let currentPage {
                 bottomBar.progress = currentPage.progress
             }
             
@@ -270,7 +278,7 @@ extension PageReaderViewController: ReaderBottomBarDelegate {
             if let chapter = dataSource.chapters.last {
                 let totalLength = chapter.range.upperBound - 1
                 let location = currentProgress * Float(totalLength)
-                if let (chapterIndex, subrangeIndex) = dataSource.searchPageLocation(location: Int(location)) {
+                if let (chapterIndex, subrangeIndex) = dataSource.selectPage(at: Int(location)) {
                     showPageItem(atChapter: chapterIndex, subrangeIndex: subrangeIndex)
                 }
             }
@@ -286,14 +294,12 @@ extension PageReaderViewController: ReaderBottomBarDelegate {
                 if currentSize > 28 { return }
                 currentSize += 1
             }
+            guard let range = currentPage?.utf16Range else { return }
+            let offset = dataSource.readingPosition(in: range)
             Appearance.fontSize = currentSize
-            guard let currentPage = (pageViewController.viewControllers?.first as? PageReaderDisplayCell)?.pageItem,
-                let sublocation = dataSource.chapterSublocation(atChapter: currentPage.chapterIndex, subrangeIndex: currentPage.subrangeIndex) else { return }
-            
             dataSource.updateChapterSubrange()
-            guard let subrangeIndex = dataSource.chapterSubrangeIndex(atChapter: currentPage.chapterIndex, sublocation: sublocation) else { return }
-            
-            showPageItem(atChapter: currentPage.chapterIndex, subrangeIndex: subrangeIndex)
+            guard let page = dataSource.selectPage(at: offset) else { return }
+            showPageItem(atChapter: page.chapterIndex, subrangeIndex: page.subrangeIndex)
         }
     }
         
@@ -301,7 +307,7 @@ extension PageReaderViewController: ReaderBottomBarDelegate {
         if let chapter = dataSource.chapters.last {
             let totalLength = chapter.range.upperBound - 1
             let location = value * Float(totalLength)
-            if let (chapterIndex, subrangeIndex) = dataSource.searchPageLocation(location: Int(location)) {
+            if let (chapterIndex, subrangeIndex) = dataSource.selectPage(at: Int(location)) {
                 showPageItem(atChapter: chapterIndex, subrangeIndex: subrangeIndex)
             }
         }

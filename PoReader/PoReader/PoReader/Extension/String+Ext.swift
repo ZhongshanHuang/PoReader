@@ -39,11 +39,12 @@ extension NSString {
     @discardableResult
     func enumeratePageLayouts(attributes: [NSAttributedString.Key: Any],
                               constraintSize: CGSize,
+                              engine: PoText.LayoutEngine = Appearance.readerEngine,
                               computesUsedSize: Bool = true,
                               _ body: (PageLayout) -> Bool) -> Bool {
         guard length > 0, constraintSize.width > 0, constraintSize.height > 0 else { return true }
         let text = PoText(NSAttributedString(string: self as String, attributes: attributes))
-        return text.enumeratePages(in: constraintSize, environment: PoText.Environment(scale: 1)) { page in
+        return text.enumeratePages(in: constraintSize, engine: engine, environment: PoText.Environment(scale: 1)) { page in
             body(PageLayout(range: NSRange(page.utf16Range), usedSize: computesUsedSize ? page.size : .zero))
         }
     }

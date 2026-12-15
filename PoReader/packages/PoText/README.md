@@ -146,15 +146,18 @@ still returns `nil` above this limit. Draw into an existing context with
 
 ```swift
 let pageSize = CGSize(width: 350, height: 700)
-article.enumeratePages(in: pageSize) { page in
+article.enumeratePages(in: pageSize, engine: .textKit1) { page in
     print(page.utf16Range, page.size, page.isOversized)
     return true
 }
 ```
 
-The synchronous Core Text paginator returns UTF-16 ranges in the original
-string. It reuses the typesetter and may expand a short initial input once.
-Return `false` to stop early.
+Omit `engine:` to use Core Text. Both engines return UTF-16 ranges in the
+original string and reuse their typesetter across pages. Return `false` to
+stop early. Use the same engine for display, such as
+`PoLabel(pageText, engine: .textKit1)`. Preserve a UTF-16 offset when
+switching engines because page boundaries may change.
+
 For reading views, use the same font, paragraph style and width, unlimited
 lines, top alignment and `.clip`. A paragraph imported with `.byCharWrapping`
 wraps at character boundaries. A line wider or taller than the page occupies

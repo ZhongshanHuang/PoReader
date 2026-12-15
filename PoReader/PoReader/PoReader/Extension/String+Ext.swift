@@ -1,4 +1,5 @@
 import UIKit
+import PoText
 import CryptoKit
 
 extension NSString {
@@ -8,7 +9,7 @@ extension NSString {
         let usedSize: CGSize
     }
 
-    /// Ranges only: skips `usedRect(for:)` and the intermediate `[PageLayout]` array.
+    /// Collect UTF-16 chapter offsets without retaining any display layouts.
     func parseToPage(attributes: [NSAttributedString.Key: Any], constraintSize: CGSize) -> [NSRange] {
         var ranges = [NSRange]()
         enumeratePageLayouts(attributes: attributes, constraintSize: constraintSize, computesUsedSize: false) { page in
@@ -41,63 +42,10 @@ extension NSString {
                               computesUsedSize: Bool = true,
                               _ body: (PageLayout) -> Bool) -> Bool {
         guard length > 0, constraintSize.width > 0, constraintSize.height > 0 else { return true }
-
-        #if DEBUG
-        let startDate = Date()
-        defer { print("page cost seconds: \(Date().timeIntervalSince(startDate))") }
-        #endif
-
-        let layoutManager = NSLayoutManager()
-        layoutManager.usesFontLeading = false
-
-        let textStorage = NSTextStorage()
-        textStorage.addLayoutManager(layoutManager)
-        textStorage.setAttributedString(NSAttributedString(string: self as String, attributes: attributes))
-
-        let totalLength = textStorage.length
-        var parsedLength = 0
-        var parsedGlyphLength = 0
-        while parsedLength < totalLength {
-            let textContainer = NSTextContainer(size: constraintSize)
-            textContainer.lineBreakMode = .byCharWrapping
-            textContainer.lineFragmentPadding = 0
-            layoutManager.addTextContainer(textContainer)
-            layoutManager.ensureLayout(for: textContainer)
-
-            // The previous page gives us this page's first glyph. Querying its
-            // container avoids the expensive reverse lookup in glyphRange(for:).
-            // Keep glyph and UTF-16 character offsets separate (emoji/ligatures).
-            var glyphRange = NSRange(location: NSNotFound, length: 0)
-            var resolvedContainer: NSTextContainer?
-            if parsedGlyphLength < layoutManager.firstUnlaidGlyphIndex() {
-                resolvedContainer = layoutManager.textContainer(forGlyphAt: parsedGlyphLength,
-                                                               effectiveRange: &glyphRange,
-                                                               withoutAdditionalLayout: true)
-            }
-            if resolvedContainer !== textContainer || glyphRange.location != parsedGlyphLength || glyphRange.length == 0 {
-                glyphRange = layoutManager.glyphRange(for: textContainer)
-            }
-            let characterRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
-
-            // Very small containers can return the previous range again. Use the
-            // existing remainder fallback instead of appending containers forever.
-            guard characterRange.length > 0, characterRange.upperBound > parsedLength else {
-                let rest = PageLayout(range: NSRange(location: parsedLength, length: totalLength - parsedLength),
-                                      usedSize: computesUsedSize ? constraintSize : .zero)
-                return body(rest)
-            }
-
-            var usedSize = CGSize.zero
-            if computesUsedSize {
-                let usedRect = layoutManager.usedRect(for: textContainer)
-                usedSize = CGSize(width: ceil(usedRect.width), height: ceil(usedRect.height))
-            }
-            guard body(PageLayout(range: characterRange, usedSize: usedSize)) else { return false }
-
-            parsedLength = characterRange.upperBound
-            parsedGlyphLength = glyphRange.upperBound
+        let text = PoText(NSAttributedString(string: self as String, attributes: attributes))
+        return text.enumeratePages(in: constraintSize, environment: TextEnvironment(scale: 1)) { page in
+            body(PageLayout(range: NSRange(page.range), usedSize: computesUsedSize ? page.size : .zero))
         }
-        return true
     }
 }
 

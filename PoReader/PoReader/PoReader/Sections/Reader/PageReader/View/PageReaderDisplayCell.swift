@@ -50,7 +50,7 @@ class PageReaderDisplayCell: UIViewController {
 
         // Do any additional setup after loading the view.
         view.backgroundColor = Appearance.readerBackgroundColor
-        (view as! TextDisplayView).attributedString = NSAttributedString(string: pageItem.content, attributes: Appearance.attributes)
+        (view as! TextDisplayView).show(pageItem.content)
         
         
         let bottomMargin: CGFloat = Appearance.displayInsets.bottom / 2
@@ -88,36 +88,28 @@ class PageReaderDisplayCell: UIViewController {
         }
     }
     
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        if #available(iOS 13, *) {
-            if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-                (view as! TextDisplayView).attributedString = NSAttributedString(string: pageItem.content, attributes: Appearance.attributes)
-            }
-        }
-    }
-    
 }
 
-// MARK: - TextDisplayView
+// Both reader modes display exactly the page selected by the Core Text paginator.
+extension PoLabel {
+    static func readerBody() -> PoLabel {
+        let label = PoLabel().lineLimit(nil).verticalAlignment(.top).truncation(.clip)
+        label.clearsBeforeDisplay = true
+        return label
+    }
+
+    func showPage(_ content: String) {
+        text = PoText(NSAttributedString(string: content, attributes: Appearance.attributes))
+    }
+}
 
 private final class TextDisplayView: UIView {
-    
-    private let textLabel: PoLabel = {
-        let label = PoLabel()
-        label.numberOfLines = 0
-        label.isDisplayedAsynchronously = true
-        label.isFadedOnAsynchronouslyDisplay = false
-        label.preferredMaxLayoutWidth = Appearance.displayRect.width
-        label.textVerticalAlignment = .top
-        label.lineBreakMode = .byCharWrapping
-        return label
-    }()
-    
-    var attributedString: NSAttributedString? {
-        get { textLabel.attributedText }
-        set { textLabel.attributedText = newValue }
+    private let textLabel = PoLabel.readerBody()
+
+    func show(_ content: String) {
+        textLabel.showPage(content)
     }
-    
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         

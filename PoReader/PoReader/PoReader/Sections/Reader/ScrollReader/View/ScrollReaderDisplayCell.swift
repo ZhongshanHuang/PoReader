@@ -1,24 +1,17 @@
 import UIKit
 import SnapKit
+import PoText
 
 final class ScrollReaderDisplayCell: UICollectionViewCell {
     
     static let identifier = "ScrollReaderDisplayCell"
     
     var pageItem: PageItem? {
-        didSet {
-            if let content = pageItem?.content {
-                textLabel.attributedText = NSAttributedString(string: content, attributes: Appearance.attributes)
-            }
-        }
+        didSet { textLabel.showPage(pageItem?.content ?? "") }
     }
-        
-    private let textLabel: UILabel = {
-        let label = UILabel()
-        label.numberOfLines = 0
-        return label
-    }()
-    
+
+    private let textLabel = PoLabel.readerBody()
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         

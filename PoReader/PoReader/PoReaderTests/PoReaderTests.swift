@@ -7,6 +7,7 @@
 
 import XCTest
 import UIKit
+import PoText
 @testable import PoReader
 
 @MainActor
@@ -211,11 +212,11 @@ extension PoReaderTests {
                     let legacy = PaginationProfile.run(text, attributes: attributes, size: size)
                     let baseline = legacy.layouts
                     let candidate = PaginationProfile.run(text, attributes: attributes, size: size, directLookup: true)
-                    let production = text.parseToPageLayouts(attributes: attributes, constraintSize: size)
+                    let control = text.textKitPages(attributes: attributes, constraintSize: size)
                     XCTAssertEqual(candidate.layouts.map(\.range), baseline.map(\.range), "text=\(unit), size=\(size)")
                     XCTAssertEqual(candidate.layouts.map(\.usedSize), baseline.map(\.usedSize), "text=\(unit), size=\(size)")
-                    XCTAssertEqual(production.map(\.range), baseline.map(\.range))
-                    XCTAssertEqual(production.map(\.usedSize), baseline.map(\.usedSize))
+                    XCTAssertEqual(control.map(\.range), baseline.map(\.range))
+                    XCTAssertEqual(control.map(\.usedSize), baseline.map(\.usedSize))
                     XCTAssertEqual(candidate.usedFallback, legacy.usedFallback)
                     if candidate.lookupFallbacks > 0 {
                         print("PAGINATION_LOOKUP fallback text=\(unit.debugDescription) repeats=\(repetitions) size=\(size) pages=\(candidate.layouts.count) count=\(candidate.lookupFallbacks)")
@@ -267,9 +268,9 @@ extension PoReaderTests {
                     XCTAssertEqual(variants[0].last!.layouts.map(\.range), variants[1].last!.layouts.map(\.range))
                     XCTAssertEqual(variants[0].last!.layouts.map(\.usedSize), variants[1].last!.layouts.map(\.usedSize))
                 }
-                let production = text.parseToPageLayouts(attributes: attributes, constraintSize: size)
-                XCTAssertEqual(production.map(\.range), variants[0][0].layouts.map(\.range))
-                XCTAssertEqual(production.map(\.usedSize), variants[0][0].layouts.map(\.usedSize))
+                let control = text.textKitPages(attributes: attributes, constraintSize: size)
+                XCTAssertEqual(control.map(\.range), variants[0][0].layouts.map(\.range))
+                XCTAssertEqual(control.map(\.usedSize), variants[0][0].layouts.map(\.usedSize))
                 var summary: [String: Any] = ["fixture": fixture, "utf16_length": length, "pages": variants[0][0].pages.count]
                 for strategy in 0..<2 {
                     let runs = variants[strategy]
@@ -319,7 +320,7 @@ extension PoReaderTests {
         var summaries = [[String: Any]]()
 
         // Warm font/system caches; every measured invocation uses fresh layout objects.
-        _ = NSString(string: paragraph).parseToPageLayouts(attributes: attributes, constraintSize: size)
+        _ = NSString(string: paragraph).textKitPages(attributes: attributes, constraintSize: size)
         for (fixture, unit) in fixtures {
             for length in [5_000, 10_000, 20_000, 40_000, 80_000, 160_000] {
                 let source = String(repeating: unit, count: length / (unit as NSString).length + 1) as NSString
@@ -333,7 +334,7 @@ extension PoReaderTests {
                     func runBaseline() {
                         let start = CACurrentMediaTime()
                         autoreleasepool {
-                            baseline = text.parseToPageLayouts(attributes: attributes, constraintSize: size)
+                            baseline = text.textKitPages(attributes: attributes, constraintSize: size)
                         }
                         baselineTimes.append((CACurrentMediaTime() - start) * 1_000)
                     }
@@ -492,3 +493,225 @@ private struct PaginationProfile {
     }
 }
 #endif
+
+#if POREADER_PROFILE_PAGINATION
+// Frozen production paginator from 27d84cb, available only in diagnostic builds.
+private extension NSString {
+    func textKitPages(attributes: [NSAttributedString.Key: Any], constraintSize: CGSize) -> [PageLayout] {
+        var pages = [PageLayout]()
+        enumerateTextKitPages(attributes: attributes, constraintSize: constraintSize) { page in
+            pages.append(page)
+            return true
+        }
+        return pages
+    }
+
+    // MARK: - Streaming core
+
+    /// Lays out one page at a time and hands each finished page to `body` right away.
+    ///
+    /// - Return `false` from `body` to stop early (e.g. the user changed the font size and this job is stale).
+    /// - `body` runs synchronously on the calling thread.
+    /// - Pass `computesUsedSize: false` if only ranges are needed; `usedSize` is then `.zero`.
+    /// - Returns: `true` if every page was produced, `false` if `body` stopped the enumeration.
+    @discardableResult
+    func enumerateTextKitPages(attributes: [NSAttributedString.Key: Any],
+                              constraintSize: CGSize,
+                              computesUsedSize: Bool = true,
+                              _ body: (PageLayout) -> Bool) -> Bool {
+        guard length > 0, constraintSize.width > 0, constraintSize.height > 0 else { return true }
+
+        let layoutManager = NSLayoutManager()
+        layoutManager.usesFontLeading = false
+
+        let textStorage = NSTextStorage()
+        textStorage.addLayoutManager(layoutManager)
+        textStorage.setAttributedString(NSAttributedString(string: self as String, attributes: attributes))
+
+        let totalLength = textStorage.length
+        var parsedLength = 0
+        var parsedGlyphLength = 0
+        while parsedLength < totalLength {
+            let textContainer = NSTextContainer(size: constraintSize)
+            textContainer.lineBreakMode = .byCharWrapping
+            textContainer.lineFragmentPadding = 0
+            layoutManager.addTextContainer(textContainer)
+            layoutManager.ensureLayout(for: textContainer)
+
+            // The previous page gives us this page's first glyph. Querying its
+            // container avoids the expensive reverse lookup in glyphRange(for:).
+            // Keep glyph and UTF-16 character offsets separate (emoji/ligatures).
+            var glyphRange = NSRange(location: NSNotFound, length: 0)
+            var resolvedContainer: NSTextContainer?
+            if parsedGlyphLength < layoutManager.firstUnlaidGlyphIndex() {
+                resolvedContainer = layoutManager.textContainer(forGlyphAt: parsedGlyphLength,
+                                                               effectiveRange: &glyphRange,
+                                                               withoutAdditionalLayout: true)
+            }
+            if resolvedContainer !== textContainer || glyphRange.location != parsedGlyphLength || glyphRange.length == 0 {
+                glyphRange = layoutManager.glyphRange(for: textContainer)
+            }
+            let characterRange = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+
+            // Very small containers can return the previous range again. Use the
+            // existing remainder fallback instead of appending containers forever.
+            guard characterRange.length > 0, characterRange.upperBound > parsedLength else {
+                let rest = PageLayout(range: NSRange(location: parsedLength, length: totalLength - parsedLength),
+                                      usedSize: computesUsedSize ? constraintSize : .zero)
+                return body(rest)
+            }
+
+            var usedSize = CGSize.zero
+            if computesUsedSize {
+                let usedRect = layoutManager.usedRect(for: textContainer)
+                usedSize = CGSize(width: ceil(usedRect.width), height: ceil(usedRect.height))
+            }
+            guard body(PageLayout(range: characterRange, usedSize: usedSize)) else { return false }
+
+            parsedLength = characterRange.upperBound
+            parsedGlyphLength = glyphRange.upperBound
+        }
+        return true
+    }
+}
+#endif
+
+extension PoReaderTests {
+    private func readerAttributes(fontSize: CGFloat = 18) -> [NSAttributedString.Key: Any] {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byCharWrapping
+        style.lineSpacing = 7
+        style.paragraphSpacing = 10
+        style.alignment = .justified
+        return [.font: UIFont.pingfang(ofSize: fontSize), .paragraphStyle: style]
+    }
+
+    private func verifyPages(_ pages: [NSString.PageLayout], text: NSString, size: CGSize,
+                             attributes: [NSAttributedString.Key: Any]) {
+        var cursor = 0
+        for page in pages {
+            XCTAssertEqual(page.range.location, cursor)
+            XCTAssertGreaterThan(page.range.length, 0)
+            cursor = page.range.upperBound
+            guard cursor <= text.length else { return XCTFail("Page beyond source") }
+            let part = text.substring(with: page.range)
+            let value = PoText(NSAttributedString(string: part, attributes: attributes))
+            let layout = TextLayoutEngine.coreText.layout(value,
+                in: .init(width: size.width, height: min(page.usedSize.height, size.height), truncation: .clip))
+            XCTAssertTrue(layout.displayedString.utf16.elementsEqual(part.utf16), "Content clipped at \(page.range)")
+            XCTAssertFalse(layout.isTruncated)
+            XCTAssertLessThanOrEqual(layout.size.height, page.usedSize.height)
+        }
+        XCTAssertEqual(cursor, text.length)
+    }
+
+    func testCoreTextPaginationAndDisplay() throws {
+        let unit = "第一章\r\n\n风从江面吹来。English office ffi 12345，。！？\n👨‍👩‍👧‍👦🇨🇳👍🏽 e\u{301} العربية עברית\u{2028}行分隔\u{2029}段分隔\n"
+        let content = String(repeating: unit, count: 35)
+        let text = content as NSString
+        for font: CGFloat in [14, 18, 26] {
+            let attributes = readerAttributes(fontSize: font)
+            for size in [CGSize(width: 350, height: 700), CGSize(width: 140, height: 120)] {
+                let pages = text.parseToPageLayouts(attributes: attributes, constraintSize: size)
+                XCTAssertGreaterThan(pages.count, 1)
+                verifyPages(pages, text: text, size: size, attributes: attributes)
+                XCTAssertEqual(pages.map(\.range), text.parseToPage(attributes: attributes, constraintSize: size))
+                for page in pages { XCTAssertNotNil(Range(page.range, in: content)) }
+                var count = 0
+                let completed = text.enumeratePageLayouts(attributes: attributes, constraintSize: size, computesUsedSize: false) { page in
+                    XCTAssertEqual(page.usedSize, .zero)
+                    XCTAssertEqual(page.range, pages[count].range)
+                    count += 1
+                    return count < 2
+                }
+                XCTAssertFalse(completed)
+                XCTAssertEqual(count, 2)
+            }
+        }
+    }
+
+    func testSavedProgressSurvivesRepagination() throws {
+        let content = "第一章 初入江湖\n" + String(repeating: "城门缓缓打开，街上灯火渐次亮起。\n", count: 360)
+        let source = try makeDataSource(text: content, encoding: .utf8)
+        let chapter = try XCTUnwrap(source.chapters.first)
+        XCTAssertGreaterThan(chapter.subranges.count, 3)
+        let progress = source.progress(atChapter: 0, subrangeIndex: 2)
+        let saved = PageLocation(chapterIndex: 0, subrangeIndex: 1, progress: Double(progress))
+        XCTAssertEqual(source.restoredPageLocation(saved)?.subrangeIndex, 2)
+        XCTAssertEqual(source.restoredPageLocation(PageLocation())?.subrangeIndex, 0)
+        let last = try XCTUnwrap(source.chapters.last)
+        let finished = PageLocation(chapterIndex: last.idx, subrangeIndex: 0, progress: 1)
+        XCTAssertEqual(source.restoredPageLocation(finished)?.subrangeIndex, last.subranges.count - 1)
+    }
+
+    func testReaderPageLabels() throws {
+        let text = String(repeating: "风从江上来。Chapter 1 👨‍👩‍👧‍👦\n", count: 80)
+        let model = ChapterModel(idx: 0, content: text as NSString, range: NSRange(location: 0, length: text.utf16.count))
+        let label = PoLabel.readerBody()
+        label.displaysAsynchronously = false
+        XCTAssertGreaterThan(model.subranges.count, 1)
+        for (index, range) in model.subranges.enumerated() {
+            let page = model.content.substring(with: range)
+            label.showPage(page)
+            for height in [Appearance.displayRect.height, model.subSize(at: index).height] {
+                label.frame.size = CGSize(width: Appearance.displayRect.width, height: height)
+                label.layoutIfNeeded()
+                XCTAssertEqual(label.displayedLayout?.displayedString, page)
+            }
+        }
+    }
+
+    #if POREADER_PROFILE_PAGINATION
+    // Compare the old production direct-lookup implementation and the actual new reader path.
+    func testCoreTextPaginationPerformance() throws {
+        let attributes = readerAttributes()
+        let size = CGSize(width: 350, height: 700)
+        let sentence = "他推开城门，看见长街尽头的灯火。风从江面吹来，带着远处的潮声，旧日的故事又一次浮现在眼前。"
+        let paragraph = String(repeating: sentence, count: 3) + "\n"
+        let warm = paragraph as NSString
+        _ = warm.textKitPages(attributes: attributes, constraintSize: size)
+        _ = warm.parseToPageLayouts(attributes: attributes, constraintSize: size)
+        var results = [[String: Any]]()
+        for (fixture, unit) in [("paragraphs", paragraph), ("single_paragraph", paragraph.replacingOccurrences(of: "\n", with: "，"))] {
+            for length in [5_000, 10_000, 18_000, 20_000, 40_000, 80_000, 160_000] {
+                let text = String(String(repeating: unit, count: length / unit.count + 1).prefix(length)) as NSString
+                var old = [Double](), new = [Double]()
+                var control = [NSString.PageLayout](), current = [NSString.PageLayout]()
+                for i in 0..<5 {
+                    for isNew in (i.isMultiple(of: 2) ? [false, true] : [true, false]) {
+                        let start = CACurrentMediaTime()
+                        let pages = autoreleasepool {
+                            isNew ? text.parseToPageLayouts(attributes: attributes, constraintSize: size)
+                                  : text.textKitPages(attributes: attributes, constraintSize: size)
+                        }
+                        let elapsed = (CACurrentMediaTime() - start) * 1000
+                        if isNew {
+                            if !current.isEmpty { XCTAssertEqual(current.map(\.range), pages.map(\.range)) }
+                            current = pages
+                            new.append(elapsed)
+                        } else {
+                            control = pages
+                            old.append(elapsed)
+                        }
+                    }
+                }
+                verifyPages(current, text: text, size: size, attributes: attributes)
+                XCTAssertEqual(control.last?.range.upperBound, length)
+                let result: [String: Any] = ["fixture": fixture, "length": length,
+                    "textkit_pages": control.count, "coretext_pages": current.count,
+                    "identical_ranges": control.map(\.range) == current.map(\.range),
+                    "textkit_ms": old, "coretext_ms": new, "textkit_median": median(old),
+                    "coretext_median": median(new), "speedup": median(old) / median(new)]
+                results.append(result)
+                let data = try JSONSerialization.data(withJSONObject: result, options: .sortedKeys)
+                print("READER_COMPARE " + String(decoding: data, as: UTF8.self))
+            }
+        }
+        let json = try JSONSerialization.data(withJSONObject: results, options: [.prettyPrinted, .sortedKeys])
+        let attachment = XCTAttachment(data: json, uniformTypeIdentifier: "public.json")
+        attachment.name = "reader-pagination-comparison.json"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+    #endif
+}

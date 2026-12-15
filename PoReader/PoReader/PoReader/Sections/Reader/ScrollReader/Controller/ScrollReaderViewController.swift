@@ -73,7 +73,7 @@ class ScrollReaderViewController: BaseViewController {
            let location = dataSource.resolvedPageLocation(chapterIndex: pageLocation.chapterIndex, subrangeIndex: pageLocation.subrangeIndex),
            let firstChapter = dataList.first,
            firstChapter.idx == location.chapterIndex {
-            collectionView.setContentOffset(CGPoint(x: 0, y: firstChapter.subrangeHeight(before: location.subrangeIndex)), animated: true)
+            collectionView.setContentOffset(CGPoint(x: 0, y: scrollOffset(in: firstChapter, before: location.subrangeIndex)), animated: true)
         }
     }
     
@@ -117,6 +117,10 @@ class ScrollReaderViewController: BaseViewController {
         }
     }
 
+    private func scrollOffset(in chapter: ChapterModel, before page: Int) -> CGFloat {
+        chapter.subrangeHeight(before: page) + CGFloat(page) * flowLayout.minimumLineSpacing
+    }
+
     private func showPageItem(chapterIndex: Int, subrangeIndex: Int) {
         guard let location = dataSource.resolvedPageLocation(chapterIndex: chapterIndex, subrangeIndex: subrangeIndex) else { return }
         
@@ -129,7 +133,7 @@ class ScrollReaderViewController: BaseViewController {
             dataList.append(dataSource.chapters[chapter.idx + 1])
         }
         collectionView.reloadData()
-        collectionView.setContentOffset(CGPoint(x: 0, y: dataList[0].subrangeHeight(before: location.subrangeIndex)), animated: false)
+        collectionView.setContentOffset(CGPoint(x: 0, y: scrollOffset(in: chapter, before: location.subrangeIndex)), animated: false)
     }
     
     // 观察应用事件，保存当前文章页码
@@ -267,7 +271,9 @@ extension ScrollReaderViewController: UICollectionViewDelegateFlowLayout {
                         let previousChapter = dataSource.chapters[currentChapter.idx - 1]
                         dataList.insert(previousChapter, at: 0)
                         collectionView.reloadData()
-                        collectionView.contentOffset = CGPoint(x: offset.x, y: offset.y + previousChapter.totalSubrangeHeight())
+                        let gaps = CGFloat(max(0, previousChapter.subranges.count - 1)) * flowLayout.minimumLineSpacing
+                        let height = previousChapter.totalSubrangeHeight() + gaps + flowLayout.sectionInset.top
+                        collectionView.contentOffset = CGPoint(x: offset.x, y: offset.y + height)
                     } else {
                         previousLoadState = .noMore
                     }
